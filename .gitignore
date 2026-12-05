@@ -35,3 +35,12 @@
 !/LICENSE
 !/NOTICE.md
 !/example-cat.jpg
+!/guide/
+/guide/*
+!/guide/assets.jpg
+!/guide/frames.jpg
+!/guide/player.jpg
+!/guide/references.jpg
+!/guide/schedule.jpg
+!/guide/settings.jpg
+!/guide/studio.jpg
