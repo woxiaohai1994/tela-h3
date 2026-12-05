@@ -7,7 +7,7 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <title>Tela H3 · 视频工作台</title>
-    <link rel="stylesheet" href="/ui/style.css?v=studio13" />
+    <link rel="stylesheet" href="/ui/style.css?v=studio60" />
   </head>
   <body>
     <header class="top">
@@ -57,7 +57,10 @@
     </main>
     <section id="dock" aria-label="视频创作">
       <div id="popup" hidden></div>
-      <div class="glass">
+      <button id="openComposer" aria-controls="composer" aria-expanded="true" inert>
+        展开创作栏<i data-i="chevron-down"></i>
+      </button>
+      <div class="glass" id="composer">
         <div id="dropHint" aria-live="polite"></div>
         <div class="compose">
           <div id="inputs"></div>
@@ -78,12 +81,12 @@
           <button id="mode" data-do="mode"></button
           ><button id="size" data-do="settings"></button
           ><button id="duration" data-do="duration"></button
-          ><button id="quality" data-do="quality"></button
+          ><button id="quality" aria-controls="popup" aria-expanded="false" data-do="quality"></button
           ><button id="audio" data-do="audio"></button
           ><button data-do="settings" title="生成设置">
             <i data-i="sliders-horizontal"></i></button
           ><span class="grow"></span
-          ><button
+          ><div class="submitControls"><button
             id="plan"
             data-do="plan"
             aria-haspopup="dialog"
@@ -97,7 +100,7 @@
             title="生成 Ctrl + Enter"
           >
             生成 ↑
-          </button>
+          </button></div>
         </div>
       </div>
     </section>
@@ -120,7 +123,7 @@
       <div class="bar viewerTop">
         <button data-do="closeViewer">
           <i data-i="arrow-left"></i>返回作品</button
-        ><strong id="videoTitle"></strong><span class="grow"></span
+        ><span class="grow"></span
         ><button data-do="removeWork" title="移入回收站">
           <i data-i="trash-2"></i></button
         ><button data-do="star" title="收藏"><i data-i="heart"></i></button
@@ -133,8 +136,11 @@
       <div class="viewerLayout">
         <section class="cinema">
           <div id="stage">
-            <video id="player" playsinline preload="metadata"></video
-            ><input
+            <div id="compareStage">
+              <video id="originalVideo" muted playsinline hidden></video>
+              <video id="player" playsinline preload="metadata"></video>
+              <span class="resultLabel">成片</span><input id="wipe" type="range" min="0" max="100" value="50" aria-label="拖动对比分界线" hidden>
+            </div><input
               type="range"
               id="seek"
               min="0"
@@ -152,21 +158,20 @@
               ><small id="clock"></small><span class="grow"></span
               ><button data-do="capture" title="提取当前帧">
                 <i data-i="camera"></i><span>提取帧</span></button
+              ><div class="extendModes editChoice" id="compareMode" role="group" aria-label="原片对比"><button type="button" data-option="pair">左右对比</button><button type="button" data-option="wipe">滑动对比</button></div><button data-do="extendVideo" title="编辑视频" aria-label="编辑视频">
+                <i data-i="clock"></i><span>编辑视频</span></button
               ><button
                 id="rate"
                 data-list="rate"
                 aria-haspopup="listbox"
               ></button
-              ><button data-do="mute" title="静音"></button
-              ><input
-                id="volume"
-                type="range"
-                min="0"
-                max="1"
-                step=".01"
-                value="1"
-                aria-label="音量"
-              /><button data-do="loop" title="循环播放"></button
+              >
+              <div class="playbackSound" role="group" aria-label="播放音量">
+                <button type="button" data-do="mute" title="静音"></button>
+                <input id="volume" type="range" min="0" max="1" step=".01" value="1" aria-label="音量">
+                <output aria-live="off">100%</output>
+              </div>
+              <button data-do="loop" title="循环播放"></button
               ><button data-do="full" title="全屏">
                 <i data-i="maximize"></i>
               </button>
@@ -204,8 +209,87 @@
       </div>
     </dialog>
     <dialog id="planner" aria-labelledby="planTitle"></dialog>
+    <dialog id="continuation" aria-labelledby="continuationTitle">
+      <form id="continuationForm">
+        <header class="extendHeader">
+          <h2 id="continuationTitle">编辑视频</h2>
+          <div class="extendModes" role="group" aria-label="编辑方式"><button type="button" data-direction="replace">编辑</button>
+            <button type="button" data-direction="before">片头补拍</button>
+            <button type="button" data-direction="middle">中间插入</button>
+
+            <button type="button" data-direction="after">片尾续拍</button>
+          </div>
+          <button type="button" id="continuationClose" aria-label="关闭"><i data-i="x"></i></button>
+        </header>
+        <div class="extendBody">
+          <div id="framePair">
+            <figure><video muted playsinline preload="auto"></video><figcaption><span></span></figcaption></figure>
+            <figure><video muted playsinline preload="auto"></video><figcaption><span></span></figcaption></figure>
+          </div>
+          <div class="frameTools">
+            <button type="button" id="frameBack" title="前一帧" aria-label="前一帧"><i data-i="skip-back"></i></button>
+            <button type="button" id="framePlay" title="播放原片" aria-label="播放原片"><i data-i="play"></i></button>
+            <button type="button" id="frameNext" title="后一帧" aria-label="后一帧"><i data-i="skip-forward"></i></button>
+            <span id="clipTools" hidden>
+              <button type="button" id="splitClip" title="在播放头处分割，双击时间轴也可分割"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8 8l13 13M8 16L21 3"/></svg><span>分割</span></button>
+              <button type="button" id="undoCut" title="撤销上一次时间轴调整" aria-label="撤销时间轴调整">↶</button>
+            </span><span id="framePosition"></span>
+            <span class="grow"></span><small id="sourceInfo"></small>
+          </div>
+          <div id="editTrack">
+            <div id="editFilm">
+              <div id="frameTrack">
+                <canvas aria-hidden="true"></canvas>
+                <div id="frameSelection"><span aria-hidden="true"></span></div><div id="frameCursor"></div>
+                <input name="timeline" type="range" min="0" max="1" step="1">
+                <div id="cutHandles" hidden><div id="editedMarks"></div><div id="clipCuts"></div>
+                  <div class="cutHandle" data-side="left"><input type="range" aria-label="编辑起点"><span>左</span></div>
+                  <div class="cutHandle" data-side="right"><input type="range" aria-label="编辑终点"><span>右</span></div>
+                </div>
+              </div>
+              <div class="frameScale" aria-hidden="true"></div>
+              <div id="extension" title="拖动平移整段，保持生成时长" hidden><span></span></div>
+              <div id="generatedSpan" hidden></div>
+              <button id="lengthGrip" type="button" role="slider" aria-label="拖动调整生成时长" title="拖动调整生成时长，方向键切换档位" hidden></button>
+            </div>
+          </div>
+          <section id="edgePlan" hidden aria-label="成片时间轴">
+            <div id="edgeEquation"></div>
+            <div class="edgeRow">
+              <div class="edgeLegend"><span></span><span></span><span></span></div>
+              <label>重叠 <input id="edgeCount" type="number" min="0" step="1" aria-label="重叠帧数" title="逐帧平移，保持生成时长"> 帧</label>
+            </div>
+          </section>
+          <div id="cutSummary" hidden>
+            <span id="cutDescription"></span>
+          </div>
+          <p id="frameError" role="alert" hidden>无法预览原片，请关闭后重新打开。</p>
+          <div class="glass extendComposer">
+            <div class="editOptions">
+              <div class="extendModes editChoice" id="editEngine" role="group" aria-label="生成方式"><button type="button" data-option="ref2va">全能参考</button><button type="button" data-option="fl2va">首尾帧</button></div>
+              <div class="anchorGroup"><label id="anchorOption">自动衔接<input id="autoAnchor" type="checkbox" role="switch"></label><div id="autoRefs"></div></div>
+              <div class="extendModes editChoice" id="extendSide" role="group" aria-label="延伸方向"><button type="button" data-option="after">向后延伸</button><button type="button" data-option="before">向前延伸</button></div>
+              <span class="grow"></span>
+              <div class="extendModes editChoice" id="editSound" role="group" aria-label="声音"><button type="button" data-option="preserve">保留原声</button><button type="button" data-option="generate">生成声音</button><button type="button" data-option="mute">静音</button></div>
+            </div>
+            <div class="editAssets"><div id="editRefs"></div></div>
+            <textarea id="continuationPrompt" name="story" rows="2" aria-label="编辑提示词"></textarea>
+            <div class="controls">
+              <button type="button" id="extendSize" aria-disabled="true"></button>
+              <button type="button" data-panel="duration" aria-expanded="false"></button>
+              <button type="button" data-panel="quality" aria-expanded="false"></button>
+              <button type="button" data-panel="settings" title="生成设置" aria-label="生成设置" aria-expanded="false"><i data-i="sliders-horizontal"></i></button>
+              <span class="grow"></span><small id="continuationRange"></small>
+              <button type="submit" class="primary">生成续拍 ↑</button>
+            </div>
+          </div>
+          <p id="continuationError" role="alert" hidden></p>
+        </div>
+        <div id="extendPanel" popover="auto"></div>
+      </form>
+    </dialog>
     <dialog id="ask"></dialog>
     <div id="toast" role="status" hidden></div>
-    <script type="module" src="/ui/app.js?v=studio13"></script>
+    <script type="module" src="/ui/app.js?v=studio60"></script>
   </body>
 </html>

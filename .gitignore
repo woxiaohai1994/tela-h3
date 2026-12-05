@@ -4,10 +4,13 @@
 !/.gitattributes
 !/README.md
 !/INSTALL.md
+!/CHANGELOG.md
 !/requirements.txt
 !/models.lock.json
 !/install.py
 !/hardware.py
+!/runtime_estimator.py
+!/audit_runtime.py
 !/setup.bat
 !/start.bat
 !/start.sh
@@ -18,6 +21,8 @@
 !/model_services.py
 !/posters.py
 !/prompt_format.py
+!/continuation.py
+!/video_edit.py
 !/work_library.py
 !/resume_concat.py
 !/test_*.py

@@ -15,12 +15,16 @@ from __future__ import annotations
 
 import argparse
 import secrets
+import continuation
+import video_edit
 import posters
 import work_library
 import scheduling
 import model_services
 import prompt_format
 import hardware as hw
+import runtime_estimator as runtime
+import logging
 try:
     import psutil
 except ImportError:
@@ -51,6 +55,14 @@ UI_DIR = tr.ROOT / "ui"
 UPLOAD_DIR = tr.UPLOAD_DIR
 OUTPUT_DIR = tr.OUTPUT_DIR
 HISTORY_FILE = tr.ROOT / "history.jsonl"
+DEVICE = {key: tr.GPU.get(key) for key in ("name", "cc", "mb")}
+DEVICE["budget"] = hw.installed(tr.MODELS_DIR, tr.GPU)["budget"]
+predictor = runtime.Estimator(tr.ROOT / "runtime_stats.jsonl", DEVICE, HISTORY_FILE)
+
+
+def public_estimate(f):
+    return {k: f[k] for k in ("mid", "lo", "hi", "rough", "count", "profiles", "phases")} if f else None
+
 
 for _d in (UPLOAD_DIR, OUTPUT_DIR, tr.LOG_DIR):
     _d.mkdir(parents=True, exist_ok=True)
@@ -234,6 +246,12 @@ class Task:
         self.pct = 0.0
         self.stage_times = {}
         self.stage_started = 0.0
+        self.clock = runtime.StepClock()
+        self.forecast = None
+        self.submission = None
+        self.hud_deadline = 0.0
+        self.checkpoints = []
+        self.gpu_start = {}
 
     def update_prog(self, d: dict):
         """用 parse_hud 的结果更新进度。只在有变化时写，避免无谓刷新。"""
@@ -243,8 +261,11 @@ class Task:
             if d.get("sec_per_step"):
                 self.sec_per_step = d["sec_per_step"]
             return
+        now = time.time()
+        previous_stage = self.stage
+        completed = self.clock.observe(stage, d.get("step", 0), now, d.get("steps") or self.steps)
         if stage and stage != self.stage:
-            now = time.time()
+            self.hud_deadline = 0.0
             previous = self.stage or "startup"
             self.stage_times[previous] = round(self.stage_times.get(previous, 0) + now - (self.stage_started or self.started), 2)
             self.stage_started = now
@@ -258,10 +279,11 @@ class Task:
             self.stage = stage
         if d.get("steps"):
             self.step, self.steps = d["step"], d["steps"]
-        # HUD 的 "18.4 s / ~32 s" 是「已用 / 预计总时长」，换算成剩余
+        # Loading reports stage time. Sampling reports elapsed and estimated render total.
         if d.get("stage_eta"):
             self.stage_total = d["stage_eta"]
             self.stage_elapsed = d.get("elapsed", 0.0)
+            self.hud_deadline = now + max(0, self.stage_total-self.stage_elapsed)
 
         # 阶段内比例：优先用进度条，其次用 step / blocks 计数
         frac = d.get("bar")
@@ -272,26 +294,50 @@ class Task:
                 frac = d["block"] / d["blocks"]
             else:
                 frac = 0.0
-        p = tr.overall_progress(self.stage, frac)
+        if self.stage == "step" and self.steps and d.get("bar") is None:
+            frac = max(0, self.step - 1) / self.steps
+        # HUD bars include animations and global offsets. Use wall time and
+        # the phase-aware remainder when available, keeping progress monotonic.
+        eta = self.eta_seconds() if self.forecast and self.forecast.get("phases") else None
+        elapsed = max(0, now-self.started)
+        if eta is not None and eta > 0:
+            p = elapsed / (elapsed + eta)
+        elif self.forecast and self.forecast.get("phases"):
+            p = self.pct
+        else:
+            p = tr.overall_progress(self.stage, frac)
         # 进度只增不减，避免阶段切换时回跳
         if p > self.pct:
             self.pct = p
 
+        if completed or previous_stage != stage:
+            self.checkpoints.append(dict(stage=stage, step=self.step,
+                                         elapsed=round(now-self.started, 3), eta=self.eta_seconds()))
+
     def eta_seconds(self) -> Optional[float]:
-        """预计剩余秒数。优先用 tela 给的阶段剩余 + 后续阶段外推。"""
-        if self.status != "running" or self.pct <= 0.02:
+        if self.status != "running" or not self.started:
             return None
-        elapsed = time.time() - self.started
-        # 按当前整体进度外推
-        by_pct = elapsed * (1.0 - self.pct) / self.pct
-        remain = max(0.0, self.stage_total - self.stage_elapsed)
-        if remain > 0 and self.stage in tr.STAGE_WEIGHTS:
-            idx = tr.STAGE_ORDER.index(self.stage)
-            rest = sum(tr.STAGE_WEIGHTS[s] for s in tr.STAGE_ORDER[idx + 1:])
-            done_w = max(self.pct, 0.05)
-            by_stage = remain + rest / done_w * elapsed
-            return round(min(by_pct, by_stage), 1)
-        return round(by_pct, 1)
+        now = time.time()
+        fallback = self.hud_deadline-now if self.hud_deadline > now else None
+        return self.clock.remaining(self.forecast, self.stage, max(0,now-self.started),
+                                    max(0,now-self.stage_started), now, self.steps, fallback)
+
+    def record_runtime(self):
+        if self.params.get("parts"):
+            return  # Multiple renders have independent clocks.
+        # Timing failures must never fail a completed render.
+        try:
+            now = self.finished or time.time()
+            stages = dict(self.stage_times)
+            if self.stage_started and self.stage:
+                stages[self.stage] = round(stages.get(self.stage,0)+now-self.stage_started, 3)
+            predictor.add(dict(id=self.id, device=DEVICE, created=self.created, started=self.started,
+                status=self.status, elapsed=round(now-self.started, 3), x=runtime.features(self.params),
+                stages=stages, steps=list(self.clock.samples), gpu_start=self.gpu_start,
+                submission=self.submission, forecast=public_estimate(self.forecast),
+                checkpoints=self.checkpoints, source="live"))
+        except Exception:
+            logging.exception("Failed to record render timing")
 
     def to_dict(self) -> dict:
         return {
@@ -301,18 +347,22 @@ class Task:
             "result": self.result, "error": self.error,
             "created": self.created,
             "scheduled_at": self.scheduled_at,
+            "forecast": public_estimate(predictor.estimate(self.params) if self.status=="queued" else self.forecast),
+            "step_times": list(self.clock.samples),
             "stage_times": dict(self.stage_times),
             "stage_elapsed": round(time.time()-self.stage_started, 2) if self.stage_started and self.status == "running" else 0,
             "elapsed": round(
                 (self.finished or time.time()) - (self.started or self.created), 1
             ),
             "prog": {
+                "part": getattr(self,"edit_part",0),
                 "stage": self.stage,
                 "stage_cn": tr.STAGE_CN.get(self.stage, ""),
                 "step": self.step, "steps": self.steps,
                 "sec_per_step": round(self.sec_per_step, 2),
                 "pct": round(self.pct * 100, 1),
                 "eta": self.eta_seconds(),
+                "sampling_only": self.stage == "step" and not self.forecast,
             },
         }
 
@@ -349,14 +399,14 @@ class Queue:
             if not t or t.status not in ("queued", "running"):
                 continue
             pend.append({
-                "id": t.id, "mode": t.mode, "params": t.params,
+                "id": t.id, "mode": t.mode, "params": t.params, "submission": t.submission,
                 "created": t.created, "scheduled_at": t.scheduled_at,
             })
         # 正在跑的任务已从 _queue 取出，单独补上
         for t in self._tasks.values():
             if t.status == "running" and t.id not in self._queue:
                 pend.append({
-                    "id": t.id, "mode": t.mode, "params": t.params,
+                    "id": t.id, "mode": t.mode, "params": t.params, "submission": t.submission,
                     "created": t.created, "scheduled_at": t.scheduled_at,
                 })
         try:
@@ -387,6 +437,7 @@ class Queue:
             except (KeyError, TypeError, ValueError):
                 dropped += 1
                 continue
+            t.submission = rec.get("submission")
             t.id = rec.get("id") or t.id
             t.created = float(rec.get("created") or t.created)
             self._tasks[t.id] = t
@@ -397,6 +448,7 @@ class Queue:
 
     def submit(self, mode: str, params: dict, scheduled_at: float = 0.0) -> Task:
         t = Task(mode, params, scheduled_at)
+        t.submission = public_estimate(predictor.estimate(params))
         with self._lock:
             required = [*params.get("refs", []), params.get("first_frame"), params.get("last_frame")]
             if any(aid and not assets.get(aid) for aid in required):
@@ -525,8 +577,9 @@ class Queue:
             self._run(t)
 
     def _run(self, t: Task):
-        t.status = "running"
+        t.forecast = predictor.estimate(t.params)
         t.started = time.time()
+        t.status = "running"
         t.stage = ""
         t.pct = 0.0
         t.step = 0
@@ -536,6 +589,12 @@ class Queue:
         t.sec_per_step = 0.0
         with self._lock:
             self._persist()      # 标记为 running 落盘，中途重启可自动重跑
+
+        try:
+            gpu = scheduling.gpu_gate.sample() or {}
+            t.gpu_start = {k: gpu.get(k) for k in ("gpu","free_mb","used_mb","total_mb")}
+        except Exception:
+            pass
 
         def on_line(line: str, hud: bool = False):
             if hud:
@@ -568,6 +627,10 @@ class Queue:
                     "size": p.stat().st_size,
                 }
                 t.status = "done"
+                t.clock.observe("saved", 0, t.finished, t.steps)
+                if t.stage and t.stage_started:
+                    t.stage_times[t.stage] = round(t.stage_times.get(t.stage, 0) + t.finished - t.stage_started, 3)
+                    t.stage_started = 0
                 self._save_history(t)
             else:
                 t.status = "cancelled" if t.cancel.is_set() else "failed"
@@ -583,6 +646,7 @@ class Queue:
             t.error = f"{type(e).__name__}: {e}"
             t.finished = time.time()
 
+        t.record_runtime()
         # 任务已出队，刷新落盘状态（避免重启后被当成待跑任务恢复）
         with self._lock:
             self._persist()
@@ -591,6 +655,20 @@ class Queue:
         p = t.params
         kw = {"on_progress": on_line, "cancel_flag": t.cancel, "family":p.get("family")}
         mode = t.mode
+
+        if mode == "continuation":
+            if p.get("edit_version"):
+                def start_part(index):
+                    t.edit_part = index
+                    t.pct, t.steps = 0.0, 0
+                return video_edit.render(continuation_source(p["source"]), p, assets.list(),
+                                         on_line, t.cancel, start_part)
+            return continuation.render(
+                continuation_source(p["source"]), p["source_frames"], p["total_frames"],
+                p["reference_frames"], p["direction"], p["original_prompt"], on_line,
+                split=p.get("split_frame"), resume=p.get("resume_frame"), seed=p["seed"], lora=p["lora"],
+                overlap=p.get("overlap_frames", 0),
+                family=p.get("family"), fidelity=p.get("fidelity", "fast"), cancel_flag=t.cancel)
 
         if mode == "image":
             raise HTTPException(
@@ -673,6 +751,22 @@ class SubmitReq(BaseModel):
     idle_minutes: int = Field(0, ge=0, le=240)
 
 
+class ContinuationReq(BaseModel):
+    source: str
+    frames: Optional[int] = Field(None, gt=0, strict=True)
+    total_frames: int = Field(gt=0, strict=True)
+    reference_frames: int = Field(1, gt=0, strict=True)
+    overlap_frames: int = Field(0, ge=0, strict=True)
+    direction: str = Field(pattern="^(before|after|middle)$")
+    split_frame: Optional[int] = Field(None, gt=0, strict=True)
+    resume_frame: Optional[int] = Field(None, gt=0, strict=True)
+    prompt: str = ""
+    family: Optional[str] = None
+    lora: Optional[str] = None
+    fidelity: str = Field("fast", pattern="^(fast|high)$")
+    seed: int = Field(-1, ge=-1, le=2147483647)
+
+
 # ================================================================ 路由
 
 @app.get("/api/health")
@@ -698,6 +792,11 @@ def gpu_info() -> dict:
     return scheduling.gpu_gate.sample()
 
 
+@app.post("/api/estimate")
+def estimate(body: dict):
+    return {"forecast": public_estimate(predictor.estimate(body))}
+
+
 @app.get("/api/presets")
 def presets():
     return {
@@ -706,7 +805,8 @@ def presets():
         "frames_seconds": {f: round(tr.frames_to_seconds(f), 2) for f in tr.VALID_FRAMES},
         "loras": {k: {"desc": v[1], "ckpt": v[2]} for k, v in tr.LORAS.items()},
         "installed": hw.installed(tr.MODELS_DIR,tr.GPU),
-        "knots": {"turbo4": tr.KNOTS_TURBO_4, "turbo8": tr.KNOTS_TURBO_8,
+        "pika_lcm": True,
+        "knots": {"pika6": tr.KNOTS_PIKA_6, "turbo4": tr.KNOTS_TURBO_4, "turbo8": tr.KNOTS_TURBO_8,
                   "base25": tr.KNOTS_BASE_25},
 
         "assets": assets.list(),
@@ -786,21 +886,30 @@ def _parse_schedule(s: Optional[str]) -> float:
     raise HTTPException(400, f"定时格式无法识别: {s}")
 
 
+def generation_model(mode, req, *, prefer_pika=False, editing=False):
+    available = hw.installed(tr.MODELS_DIR, tr.GPU)
+    options = available["models"][mode]
+    family = req.family or next(iter(options), None)
+    if available["missing"] or family not in options:
+        raise HTTPException(400, "缺少公共组件或兼容的 " + mode + " 模型，请运行安装助手")
+    adapter = req.lora or "none"
+    if prefer_pika and req.lora is None and "pika_" + mode in available["adapters"]:
+        adapter = "pika_" + mode
+    if editing and req.lora is None and "turbo4" in available["adapters"]:
+        adapter = "turbo4"
+    cross_turbo = editing and mode == "ref2va" and adapter in tr.EDIT_TURBO
+    if adapter != "none" and (adapter not in available["adapters"] or
+                              (hw.ADAPTERS[adapter][0] != mode and not cross_turbo)):
+        raise HTTPException(400, "未安装或不支持该采样方案，请重新选择")
+    return dict(family=family, lora=adapter, fidelity=req.fidelity if family == "nvfp4" else "fast")
+
+
 @app.post("/api/submit")
 def submit(req: SubmitReq):
     params = req.model_dump()
     if req.mode != "image":
-        available = hw.installed(tr.MODELS_DIR,tr.GPU)
         mode = "ref2va" if req.mode=="ref2va" else "fl2va"
-        options = available["models"][mode]
-        family = req.family or next(iter(options),None)
-        if available["missing"] or family not in options:
-            raise HTTPException(400, "缺少公共组件或兼容的 "+mode+" 模型，请运行安装助手")
-        adapter = req.lora or "none"
-        if adapter!="none" and (adapter not in available["adapters"] or hw.ADAPTERS[adapter][0]!=mode
-                                or (req.mode=="fl2va" and adapter=="pika_fl2va")):
-            raise HTTPException(400,"未安装或不支持该采样方案，请重新选择")
-        params.update(family=family, lora=adapter, fidelity=req.fidelity if family=="nvfp4" else "fast")
+        params.update(generation_model(mode, req))
     params["original_prompt"] = req.prompt
     if req.seed == -1:
         params["seed"] = secrets.randbelow(2147483647)
@@ -839,6 +948,130 @@ def submit(req: SubmitReq):
     params["release_vram"] = bool(ts and req.release_vram)
     t = queue.submit(req.mode, params, ts)
     return {"task": t.to_dict()}
+
+
+def continuation_source(name):
+    if Path(name).name != name or ":" in name or not name.lower().endswith(".mp4"):
+        raise HTTPException(400, "非法作品文件名")
+    path = OUTPUT_DIR / name
+    if not path.is_file():
+        raise HTTPException(404, "找不到原片")
+    return path
+
+
+def continuation_clip(name):
+    try:
+        return continuation.inspect(continuation_source(name))
+    except (ValueError, OSError, subprocess.SubprocessError) as exc:
+        raise HTTPException(422, f"无法读取作品：{exc}") from exc
+
+
+def source_edit_state(name):
+    # Follow older edits backwards until a saved timeline or the original.
+    # Only decode matching history lines. New results already carry the full map.
+    cuts, pending = None, []
+    if HISTORY_FILE.exists():
+        for line in reversed(HISTORY_FILE.read_text(encoding="utf8",errors="replace").splitlines()):
+            if not name or name not in line:
+                continue
+            try:
+                record = json.loads(line)
+            except ValueError:
+                continue
+            if (record.get("result") or {}).get("name") != name:
+                continue
+            p = record.get("params",{})
+            cuts = p.get("output_cuts")
+            ranges = video_edit.generated_interval(p)
+            if cuts or not ranges:
+                break
+            a,stop = ranges
+            delta = p["total_frames"]-p["source_frames"]
+            pending.append(dict(p,start=a,end=stop-delta,added=stop-a))
+            name = p.get("source")
+    for edit in reversed(pending):
+        cuts = video_edit.output_cuts(dict(edit,cuts=cuts))
+    return dict(output_cuts=cuts)
+
+
+@app.get("/api/continuation/{name}")
+def continuation_info(name: str):
+    clip = continuation_clip(name)
+    installed = hw.installed(tr.MODELS_DIR, tr.GPU)
+    return {**source_edit_state(name), "frames": clip.frames, "fps": continuation.FPS, "video_edit": True, "supports_replace": True, "edge_overlap": True,
+            "width": clip.width, "height": clip.height, "audio": clip.audio,
+            "installed": {**{key: installed[key] for key in ("models", "missing", "adapters")},
+                          "edit_turbo": list(tr.EDIT_TURBO)},
+            "max_render_frames": continuation.MAX_RENDER_FRAMES,
+            "render_stops": continuation.RENDER_STOPS}
+
+
+class EditReq(BaseModel):
+    source: str
+    direction: str = Field(pattern="^(whole|before|after|middle|replace)$")
+    engine: str = Field(pattern="^(ref2va|fl2va)$")
+    start: int = Field(ge=0, strict=True)
+    end: int = Field(ge=0, strict=True)
+    frames: int = Field(gt=0, strict=True)
+    keep_length: bool = False
+    segment_budget: int = Field(0, ge=0, le=0, strict=True)
+    cuts: list[int] = Field(default_factory=list)
+    auto_anchor: bool = True
+    extend_side: str = Field("after", pattern="^(before|after)$")
+    sound: str = Field("preserve", pattern="^(preserve|generate|mute)$")
+    refs: list[str] = Field(default_factory=list)
+    bindings: dict[str,str] = Field(default_factory=dict)
+    prompt: str = ""
+    family: Optional[str] = None
+    lora: Optional[str] = None
+    fidelity: str = Field("fast", pattern="^(fast|high)$")
+    seed: int = Field(-1, ge=-1, le=2147483647)
+
+
+@app.post("/api/video-edit")
+def submit_edit(req: EditReq):
+    clip = continuation_clip(req.source)
+    p = req.model_dump()
+    p.update(generation_model(req.engine, req, prefer_pika=True, editing=True))
+    p.update(mode="continuation", edit_version=1, size=[clip.width,clip.height],
+             seed=secrets.randbelow(2147483647) if req.seed == -1 else req.seed,
+             audio="generate" if req.sound=="generate" else "none",
+             original_prompt=req.prompt.strip())
+    try:
+        p.update(video_edit.plan(clip.frames,p))
+        p["output_cuts"] = video_edit.output_cuts(p)
+        items, text = video_edit.references(p,assets.list())
+        p["prompt"] = video_edit.instruction(p,text,items)
+    except ValueError as exc:
+        raise HTTPException(400,str(exc)) from exc
+    return {"task":queue.submit("continuation",p).to_dict()}
+
+
+@app.post("/api/continuation")
+def submit_continuation(req: ContinuationReq):
+    clip = continuation_clip(req.source)
+    if (req.direction == "middle") != (req.split_frame is not None):
+        raise HTTPException(400, "请选择原片内部的插入位置")
+    if req.reference_frames != 1:
+        raise HTTPException(400, "续拍已改为单帧衔接，请刷新工作台并重新选择重叠范围")
+    try:
+        _, render_frames = continuation.plan(clip.frames, req.total_frames, req.reference_frames,
+                                             req.split_frame, req.resume_frame, req.overlap_frames)
+        if req.frames is not None and req.frames != render_frames:
+            raise ValueError("生成档位与预计成片长度不一致，请重新选择")
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    params = req.model_dump()
+    params.update(generation_model("fl2va", req, prefer_pika=True))
+    middle_label = "局部替换" if req.resume_frame is not None and req.resume_frame > req.split_frame else "中间插入"
+    params.update(mode="continuation", source_frames=clip.frames, frames=render_frames,
+                  size=[clip.width, clip.height],
+                  seed=secrets.randbelow(2147483647) if req.seed == -1 else req.seed,
+                  audio="generate" if clip.audio else "none",
+                  original_prompt=req.prompt.strip(),
+                  prompt=req.prompt.strip() or {"after": "片尾续拍", "before": "片头补拍", "middle": middle_label}[req.direction])
+    task = queue.submit("continuation", params)
+    return {"task": task.to_dict()}
 
 
 @app.post("/api/queue/pause")

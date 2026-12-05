@@ -15,7 +15,7 @@ MODES = {"fl2va": "文生视频、单帧、首尾帧", "ref2va": "全能参考�
 ADAPTERS = {
     "turbo4": ("fl2va", "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors", "4 步，快速试稿"),
     "turbo8": ("fl2va", "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors", "8 步，首尾帧和常规生成"),
-    "pika_fl2va": ("fl2va", "pika_h3_flex_fl2va_v1_bf16.safetensors", "6 步，文生视频的另一种采样方案"),
+    "pika_fl2va": ("fl2va", "pika_h3_flex_fl2va_v1_bf16.safetensors", "6 步，文生视频、单帧和首尾帧加速"),
     "pika_ref2va": ("ref2va", "pika_h3_flex_ref2va_v1_bf16.safetensors", "6 步，多素材参考加速"),
 }
 BASE = [k for k in LOCK if k.startswith(("text_encoders/", "vae/"))]

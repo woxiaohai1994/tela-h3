@@ -70,7 +70,7 @@ async function api(path, data, method) {
 window.addEventListener("unhandledrejection", (e) =>
   toast(e.reason.message || String(e.reason)),
 );
-const modes = { t2v: "文生视频", ref2va: "参考生视频", fl2va: "首尾帧" };
+const modes = { t2v: "文生视频", ref2va: "参考生视频", fl2va: "首尾帧", continuation: "编辑视频" };
 const speeds = {
   turbo4: "Turbo · 4 步",
   turbo8: "Turbo · 8 步",
@@ -78,7 +78,6 @@ const speeds = {
   pika_ref2va: "Pika · 6 步",
   none: "基础模型 · 25 步",
 };
-const steps = (l) => ({ turbo4: 4, turbo8: 8, none: 25 })[l] || 6;
 const defaults = {
   aspect: "智能",
   tier: 1,
@@ -88,12 +87,18 @@ const defaults = {
   audio: "generate",
   family:{},
   fidelity: "fast",
-  speed: { t2v: "turbo4", ref2va: "pika_ref2va", fl2va: "turbo8" },
+  speed: { t2v: "turbo4", ref2va: "pika_ref2va", fl2va: "turbo4" },
+  samplingVersion: 1,
   seed: "",
   batch: 1,
 };
-let cfg = { ...structuredClone(defaults), ...storage("config", {}), batch: 1 },
+const storedConfig = storage("config", {});
+let cfg = { ...structuredClone(defaults), ...storedConfig, batch: 1 },
   prefs = { hover: true, loop: false, ...storage("prefs", {}) };
+// Older configs saved the default and manual choices in the same field.
+if (!storedConfig.samplingVersion && cfg.speed.fl2va === "turbo8") {
+  cfg.speed.fl2va = defaults.speed.fl2va;
+}
 let presets,
   assets = [],
   historyRows = [],
@@ -140,10 +145,12 @@ const title = (p) =>
     .split(/\n/)[0]
     .trim()
     .slice(0, 100);
-const sec = (n) =>
-  n >= 60
-    ? Math.floor(n / 60) + "分" + Math.round(n % 60) + "秒"
-    : Math.ceil(n) + " 秒";
+function sec(n) {
+  const total = Math.max(n > 0 ? 1 : 0, Math.round(n || 0));
+  const h = Math.floor(total / 3600), m = Math.floor(total / 60) % 60;
+  return (h ? h + "小时" : "") + (m ? m + "分" : "") +
+    (total % 60 || !total ? total % 60 + "秒" : "");
+}
 const clock = (n) =>
   Math.floor(n / 60) + ":" + String(Math.floor(n % 60)).padStart(2, "0");
 const date = (n) =>
@@ -170,79 +177,31 @@ function params() {
   };
 }
 
-// Prefer recent matching runs. Scale only a portion of runtime with pixel/step load,
-// since model loading and text encoding have a substantial fixed cost.
-function estimate(p) {
-  const load = (q) =>
-    q.size[0] *
-    q.size[1] *
-    q.frames *
-    steps(q.lora) *
-    (q.fidelity === "high" ? 1.2 : 1);
-  const samples = historyRows
-    .filter((t) => t.params.mode === p.mode && t.params.size && t.elapsed > 0)
-    .map((t) => {
-      const q = t.params,
-        ratio = load(p) / load(q);
-      const dist =
-        Math.abs(Math.log(ratio)) +
-        0.55 * Math.abs(Math.log(p.frames / q.frames)) +
-        0.35 *
-          Math.abs(
-            Math.log((p.size[0] * p.size[1]) / (q.size[0] * q.size[1])),
-          ) +
-        (q.lora !== p.lora) * 0.8 +
-        ((q.family||"nvfp4")!==p.family)*1.5+(q.fidelity !== p.fidelity) * 0.4 +
-        (q.audio !== p.audio) * 0.25 +
-        Math.abs(ids(q).length - ids(p).length) * 0.18 +
-        (!!p.last_frame !== !!q.last_frame) * 0.1;
-      return { dist, time: t.elapsed * (0.38 + 0.62 * ratio), t };
-    })
-    .sort((a, b) => a.dist - b.dist);
-  if (!samples.length) return null;
-  const near = samples
-    .filter((x) => x.dist <= samples[0].dist + 0.12)
-    .slice(0, 12);
-  const median = (a) => a.sort((x, y) => x - y)[Math.floor(a.length / 2)];
-  const mid = median(near.map((x) => x.time)),
-    spread = Math.max(
-      mid * (near.length < 3 || near[0].dist > 0.2 ? 0.26 : 0.12),
-      median(near.map((x) => Math.abs(x.time - mid))) * 1.5,
-    );
-  return {
-    mid,
-    lo: Math.max(1, Math.floor(mid - spread)),
-    hi: Math.ceil(mid + spread),
-    near,
-    median,
-  };
-}
-function remaining(t) {
-  const e = estimate(t.params),
-    g = t.prog || {},
-    live = g.eta;
-  if (!e) return live;
-  const tail = e.near
-    .filter((x) => x.dist < 0.3)
-    .flatMap(({ t: h }) => {
-      const entries = Object.entries(h.stage_times || {}),
-        i = entries.findIndex(([s]) => s === (g.stage || "startup"));
-      return i < 0
-        ? []
-        : [
-            h.elapsed -
-              entries.slice(0, i).reduce((a, [, v]) => a + v, 0) -
-              (t.stage_elapsed || t.elapsed),
-          ];
-    });
-  const base = tail.length ? e.median(tail) : e.mid - t.elapsed;
-  if (base <= 0) return live > 1 ? live : null;
-  return live > 0 && g.pct > 15
-    ? base * 0.65 + Math.min(live, base * 2) * 0.35
-    : base;
-}
+// Only render settings affect the estimate. Ignore late replies after a settings change.
+let draftEstimate = null, estimateKey = "", estimateTimer, revision = 0, refreshAt = 0;
+const remaining = (t) => t.prog?.sampling_only ? null : t.prog?.eta ?? null;
 function timing() {
-  const e = estimate(params()),
+  const { prompt: unused, seed, ...spec } = params();
+  const key = JSON.stringify(spec);
+  if (key !== estimateKey || Date.now() >= refreshAt) {
+    if (key !== estimateKey) draftEstimate = null;
+    estimateKey = key;
+    refreshAt = Date.now() + 15000;
+    clearTimeout(estimateTimer);
+    const id = ++revision;
+    estimateTimer = setTimeout(async () => {
+      const result = await api("estimate", spec).catch(() => null);
+      if (id !== revision) return;
+      draftEstimate = result?.forecast ?? null;
+      paintTiming();
+    }, 120);
+  }
+  paintTiming();
+}
+const phaseNames = {startup:"启动", loading:"加载模型", encode:"提示词与素材编码", step:"推理采样", decode:"解码", done:"收尾与保存"};
+const phaseTime = n => n > 0 && n < 1 ? "不足1秒" : sec(n);
+function paintTiming() {
+  const e = draftEstimate,
     ahead = active().filter(
       (t) =>
         t.status === "running" ||
@@ -250,7 +209,7 @@ function timing() {
           (!t.scheduled_at || t.scheduled_at <= Date.now() / 1000)),
     );
   const waits = ahead.map((t) =>
-    t.status === "running" ? remaining(t) : estimate(t.params)?.mid,
+    t.status === "running" ? remaining(t) : t.forecast?.mid,
   );
   const wait = waits.reduce((a, v) => a + (v || 0), 0);
   const label = paused
@@ -262,20 +221,19 @@ function timing() {
           ? "前方 " + ahead.length + " 条"
           : "排队约 " + sec(wait)
         : "";
-  $("#estimate").textContent = [
-    label,
-    e
-      ? `${e.near[0].dist > 0.5 ? "粗估 " : "约 "}${e.lo * cfg.batch}–${e.hi * cfg.batch} 秒`
-      : "耗时待估",
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  $("#estimate").title = e
-    ? `参考 ${e.near.length} 条相近记录。预估会受显存和其他任务影响。` +
-      (schedule === "now" && !paused
+  const el = $("#estimate");
+  const duration = e ? (e.rough ? "粗估 " : "约 ") + sec(e.mid * cfg.batch) : "耗时待估";
+  el.textContent = [label, duration].filter(Boolean).join("\n");
+  el.title = e
+    ? `预计生成 ${sec(e.lo * cfg.batch)} 至 ${sec(e.hi * cfg.batch)}。参考本机相近记录（${e.count} 条用于估算范围）。` +
+      (e.rough ? "相近样本不足，误差可能较大。" : "") +
+      (schedule === "now" && !paused && waits.every(v => v != null)
         ? "预计完成 " + date(Date.now() / 1000 + wait + e.mid * cfg.batch)
-        : "")
-    : "暂无同模式记录";
+        : "") +
+      (e.phases ? "\n每条预计耗时\n" + Object.entries(phaseNames)
+        .map(([k,name]) => name + "　" + phaseTime(e.phases[k])).join("\n")
+        : "\n缺少相近的分阶段记录，按历史总耗时估算。")
+    : "暂无可用记录，生成后会自动学习";
 }
 let preferredColumns = storage("columns", 3);
 if (
@@ -348,7 +306,7 @@ function stopHover() {
   }
 }
 function card(t) {
-  return `<article class="card"><button class="cover" data-open="${t.id}" aria-label="播放 ${esc(title(t.params))}"><img loading="lazy" src="${cover(t)}" alt="视频封面"><span class="badge">${clock(t.params.frames / 24)}</span></button><div class="quick">${btn("star", icon("heart"), "收藏", favorites.has(t.id) ? "starred" : "")}${ib("reuse", "copy", "复用参数")}<a download href="${t.result.url}" title="下载视频" aria-label="下载视频">${icon("download")}</a>${ib("removeWork", "trash-2", "移入回收站")}</div><span class="caption" title="${esc(raw(t.params))}">${esc(title(t.params))}</span></article>`;
+  return `<article class="card"><button class="cover" data-open="${t.id}" aria-label="播放 ${esc(title(t.params))}"><img loading="lazy" src="${cover(t)}" alt="视频封面"><span class="badge">${clock((t.params.total_frames || t.params.frames) / 24)}</span></button><div class="quick">${btn("star", icon("heart"), "收藏", favorites.has(t.id) ? "starred" : "")}${ib("reuse", "copy", "复用参数")}<a download href="${t.result.url}" title="下载视频" aria-label="下载视频">${icon("download")}</a>${ib("removeWork", "trash-2", "移入回收站")}</div><span class="caption" title="${esc(raw(t.params))}">${esc(title(t.params))}</span></article>`;
 }
 function gpuWait(g) {
   if (!g) return "正在读取显卡状态";
@@ -375,14 +333,14 @@ function gpuWait(g) {
     );
   return g.ready
     ? "显卡已空闲"
-    : "确认显卡持续空闲，还需 " + g.remaining + " 秒";
+    : "确认显卡持续空闲，还需 " + sec(g.remaining);
 }
 function paintIdleGpu() {
   const el = $("#idleGpu"),
     g = idleGpu;
   if (!el) return;
   $("#idleRule").textContent = g
-    ? `GPU、视频编码和解码占用均低于 ${g.load_limit}%，显存占用不超过 ${g.memory_limit}%，持续 ${g.quiet_seconds} 秒。`
+    ? `GPU、视频编码和解码占用均低于 ${g.load_limit}%，显存占用不超过 ${g.memory_limit}%，持续 ${sec(g.quiet_seconds)}。`
     : "";
   el.textContent = gpuWait(g);
   $("#idleMetrics").textContent = g?.total_mb
@@ -391,7 +349,8 @@ function paintIdleGpu() {
 }
 function status(t) {
   if (t.status === "queued") {
-    if (paused) return "队列暂停";
+    const own = t.params.parts ? " · 共 "+t.params.parts.length+" 段" : t.forecast ? "<br><small>生成" + (t.forecast.rough ? "粗估 " : "约 ") + sec(t.forecast.mid) + "</small>" : "";
+    if (paused) return "队列暂停" + own;
     const now = Date.now() / 1000;
     if (t.params.idle_minutes) {
       const minutes = t.params.idle_minutes;
@@ -406,16 +365,16 @@ function status(t) {
         keyboardReady && idleGpu?.ready
           ? "条件已满足，等待队列"
           : input + " · " + gpuWait(idleGpu);
-      return "闲时生成<br><small>" + esc(reason) + "</small>";
+      return "闲时生成<br><small>" + esc(reason) + "</small>" + own;
     }
     if (t.scheduled_at > now)
       return (
         date(t.scheduled_at) +
-        (t.params.release_vram ? " · 到点清理显存" : " 开始")
+        (t.params.release_vram ? " · 到点清理显存" : " 开始") + own
       );
     if (t.params.release_vram)
       return (
-        "定时生成<br><small>" + esc(t.progress || "等待检查显存") + "</small>"
+        "定时生成<br><small>" + esc(t.progress || "等待检查显存") + "</small>" + own
       );
     const ahead = active().filter(
       (x) =>
@@ -425,11 +384,11 @@ function status(t) {
           x.scheduled_at <= now),
     );
     const waits = ahead.map((x) =>
-      x.status === "running" ? remaining(x) : estimate(x.params)?.mid,
+      x.status === "running" ? remaining(x) : x.forecast?.mid,
     );
-    if (!ahead.length || waits.some((x) => x == null)) return "等待生成";
+    if (!ahead.length || waits.some((x) => x == null)) return "等待生成" + own;
     const wait = waits.reduce((a, b) => a + b, 0);
-    const duration = estimate(t.params)?.mid;
+    const duration = t.forecast?.mid;
     const finish = duration
       ? new Date((now + wait + duration) * 1000).toLocaleTimeString("zh-CN", {
           hour12: false,
@@ -437,11 +396,15 @@ function status(t) {
           minute: "2-digit",
         })
       : "";
-    return `等待生成<br><small>预计排队 ${sec(wait)}${finish ? " · 约 " + finish + " 完成" : ""}</small>`;
+    return `等待生成${own}<br><small>预计排队 ${sec(wait)}${finish ? " · 约 " + finish + " 完成" : ""}</small>`;
   }
   const g = t.prog,
-    r = remaining(t);
-  return `${esc(g.stage_cn || "生成中")} ${g.steps ? g.step + "/" + g.steps + " 步 " : ""}${Math.min(99, Math.round(g.pct))}%<div class="track"><b style="width:${g.pct}%"></b></div><small>已用 ${sec(t.elapsed)} · ${r ? "预计剩余 " + sec(r) : "正在估算"}</small>`;
+    r = g.eta;
+  if(t.params.parts){
+    const n=t.params.parts.length,i=g.part||1,pct=Math.min(99,Math.round(((i-1)*100+g.pct)/n));
+    return `分段 ${i}/${n} · ${esc(g.stage_cn||"处理中")} ${pct}%<div class="track"><b style="width:${pct}%"></b></div><small>已用 ${sec(t.elapsed)}</small>`;
+  }
+  return `${esc(g.stage_cn || "生成中")} ${g.steps ? g.step + "/" + g.steps + " 步 " : ""}${Math.min(99, Math.round(g.pct))}%<div class="track"><b style="width:${g.pct}%"></b></div><small>已用 ${sec(t.elapsed)} · ${r ? (g.sampling_only ? "采样还需约 " : "预计剩余 ") + sec(r) : "正在估算"}</small>`;
 }
 let gridKey = "";
 function gallery(force = false) {
@@ -518,21 +481,80 @@ function resizePrompt() {
 }
 function tile(id, label, action) {
   const a = asset(id);
-  return `<button class="tile ${a ? "filled" : ""}" aria-label="${esc(label || a?.tag || "添加素材")}" data-do="${action}" data-id="${id || ""}" title="${esc(a ? "" : label)}">${a?.kind === "image" ? `<img src="${assetUrl(a)}" alt="">` : icon(a ? "file" : "plus")}${label || a ? `<span>${label || esc(a.tag)}</span>` : ""}</button>`;
+  return `<button type="button" class="tile ${a ? "filled" : ""}" aria-label="${esc(label || a?.tag || "添加素材")}" data-do="${action}" data-id="${id || ""}" title="${esc(a ? "" : label)}">${a?.kind === "image" ? `<img src="${assetUrl(a)}" alt="">` : icon(a ? "file" : "plus")}${label || a ? `<span>${label || esc(a.tag)}</span>` : ""}</button>`;
+}
+function referenceTiles(selected,label=()=>"",action="remove"){
+  return selected.map(id=>tile(id,label(id),action)).join("")+tile(null,"","assets");
 }
 const modelNames={int4:"INT4 · W4A8",nvfp4:"NVFP4",int8:"INT8"};
 function modelKey(){return mode()==="ref2va"?"ref2va":"fl2va"}
-function families(){return presets?.installed?.models[modelKey()]||[]}
-function activeFamily(){const list=families(), f=cfg.family?.[modelKey()];return list.includes(f)?f:list[0]||""}
-function sampling(){
- const keys=mode()==="ref2va"?["pika_ref2va"]:frameMode?["turbo8","turbo4"]:["turbo4","turbo8","pika_fl2va"];
- return [...keys.filter(k=>presets?.installed?.adapters.includes(k)),"none"];
+// Older running servers serve updated static files before their Python code
+// is restarted. Their health endpoint reports readiness per checkpoint.
+async function loadModelInventory(config) {
+  if (config.installed?.models) return;
+  try {
+    const health = await api("health");
+    const models = {};
+    for (const mode of ["fl2va", "ref2va"]) {
+      const ck = health.checkpoints?.[mode];
+      if (typeof ck?.ready !== "boolean") throw Error("无法读取模型状态");
+      if (!ck.ready) models[mode] = [];
+      else if (Array.isArray(ck.families)) models[mode] = ck.families;
+      else if (ck.file === `minimax-h3-${mode}-nvfp4.safetensors`) models[mode] = ["nvfp4"];
+      else throw Error("无法识别旧版模型");
+    }
+    config.installed = {
+      models, missing: [], legacy: true,
+      adapters: Object.keys(health.loras || {}).filter(k => health.loras[k].ready),
+    };
+  } catch (error) {
+    console.warn("模型状态读取失败", error);
+  }
+}
+function families(key = modelKey(), inventory = presets?.installed) {
+  return inventory?.models?.[key] || [];
+}
+function activeFamily(key = modelKey(), config = cfg, inventory = presets?.installed) {
+  const list = families(key, inventory), selected = config.family[key];
+  return list.includes(selected) ? selected : list[0] || "";
+}
+function sampling(taskMode = mode(), inventory = presets?.installed) {
+  const keys = taskMode === "ref2va" ? [...(inventory?.edit_turbo || []),"pika_ref2va"] :
+    taskMode === "fl2va" ? ["turbo4", "turbo8", ...(presets?.pika_lcm ? ["pika_fl2va"] : [])] :
+    ["turbo4", "turbo8", "pika_fl2va"];
+  return [...keys.filter(k => inventory?.adapters.includes(k)), "none"];
+}
+function modelControls(taskMode = mode(), config = cfg, inventory = presets?.installed) {
+  const key = taskMode === "ref2va" ? "ref2va" : "fl2va";
+  return {
+    key, taskMode, config, inventory, available: families(key, inventory),
+    family: activeFamily(key, config, inventory), options: sampling(taskMode, inventory),
+    speed: config.speed[taskMode], fidelity: config.fidelity,
+  };
+}
+function selectModel({key, taskMode, config}, field, value) {
+  if (field === "family") config.family[key] = value;
+  if (field === "speed") config.speed[taskMode] = value;
+  if (field === "precision") config.fidelity = value;
 }
 function precisionLabel(f,quality){return f==="nvfp4"&&quality==="high"?"NVFP4A8":modelNames[f]||"未安装"}
 function quality(){
+ if(!presets?.installed)return presets?"状态未知":"检测中";
+ if(presets.installed.missing.length)return "缺少组件";
  if(!activeFamily())return "缺少模型";
- if(activeFamily()==="nvfp4"&&cfg.fidelity==="high")return "高精度";
- return {turbo4:"极速",turbo8:"标准",pika_ref2va:"标准",pika_fl2va:"Pika",none:"基础"}[cfg.speed[mode()]];
+ return speeds[cfg.speed[mode()]].replace("基础模型", "基础").replace(" · ", " ");
+}
+function chip(i, label, dropdown = true) {
+  return icon(i) + '<span class="chipLabel">' + esc(label) + '</span>' +
+    (dropdown ? icon("chevron-down", "chev") : "");
+}
+function renderGenerationControls(size, duration, model, labels) {
+  size.innerHTML = chip("rectangle-horizontal", labels.size, !labels.locked);
+  if (labels.locked)
+    size.insertAdjacentHTML("beforeend", '<svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>');
+  duration.innerHTML = chip("clock", labels.duration);
+  model.innerHTML = chip("layers", labels.model);
+  model.title = labels.title;
 }
 function controls() {
   if(presets?.installed&&!sampling().includes(cfg.speed[mode()]))cfg.speed[mode()]=sampling()[0];
@@ -543,19 +565,16 @@ function controls() {
     ? tile(first, "首帧", "first") +
       ib("swap", "arrow-left-right", "交换首尾帧") +
       tile(last, "尾帧", "last")
-    : refs.map((id) => tile(id, "", "remove")).join("") +
-      tile(null, "", "assets");
-  const chip = (i, s) => icon(i) + s + icon("chevron-down", "chev");
+    : referenceTiles(refs);
   $("#mode").innerHTML = chip(
     frameMode ? "keyframes" : "reference",
     frameMode ? "首尾帧" : "全能参考",
   );
-  $("#size").innerHTML = chip(
-    "rectangle-horizontal",
-    cfg.aspect + " · " + (sizePending ? "读取中" : cfg.size.join("×")),
-  );
-  $("#duration").innerHTML = chip("clock", secondsLabel(cfg.frames));
-  $("#quality").innerHTML = chip("layers", quality());
+  renderGenerationControls($("#size"), $("#duration"), $("#quality"), {
+    size: cfg.aspect + " · " + (sizePending ? "读取中" : cfg.size.join("×")),
+    duration: secondsLabel(cfg.frames), model: quality(),
+    title: "推理质量 · " + precisionLabel(activeFamily(), cfg.fidelity),
+  });
   $("#audio").innerHTML = icon(cfg.audio === "none" ? "volume-x" : "volume-2");
   $("#audio").title =
     cfg.audio === "none" ? "无声，点击生成声音" : "生成声音，点击静音";
@@ -635,7 +654,7 @@ function readRatio(a) {
       media.load();
     }
     controls();
-    if (pop === "settings") popup(pop, true);
+    if (pop === "settings") syncSizeChoices();
   };
   const timer = setTimeout(() => finish(0), 12000);
   media.onerror = () => finish(0);
@@ -690,6 +709,22 @@ function resolveSize() {
   }
   cfg.size = dimensions[aspect][cfg.tier];
 }
+function sizeDescription() {
+  return sizeNote + (sizeNote && !sizePending ? "　·　" : "") +
+    (sizePending ? "" : cfg.size.join(" × ") + " px");
+}
+
+function syncSizeChoices() {
+  for (const button of all('#popup [data-set="aspect"], #popup [data-set="tier"]')) {
+    const { set, v } = button.dataset;
+    const selected = set === "aspect" ? cfg.aspect === v : !cfg.exact && cfg.tier === +v;
+    button.classList.toggle("on", selected);
+    button.setAttribute("aria-pressed", String(selected));
+  }
+  const note = $("#popup .sizeNote");
+  if (note) note.textContent = sizeDescription();
+}
+
 function sizePanel() {
   const choices =
     choice(
@@ -714,7 +749,7 @@ function sizePanel() {
     group("画面比例", `<div class="choices ratios">${choices}</div>`) +
     group(
       "清晰度",
-      `<div class="choices clarity">${tiers.map((v, i) => choice("tier", i, v, !cfg.exact && cfg.tier === i)).join("")}</div><small class="sizeNote">${esc(sizeNote)}${sizeNote && !sizePending ? "　·　" : ""}${sizePending ? "" : cfg.size.join(" × ") + " px"}</small>`,
+      `<div class="choices clarity">${tiers.map((v, i) => choice("tier", i, v, !cfg.exact && cfg.tier === i)).join("")}</div><small class="sizeNote">${esc(sizeDescription())}</small>`,
     )
   );
 }
@@ -723,15 +758,18 @@ const stops = Array.from({ length: 36 }, (_, i) => 5 + 17 * i);
 function secondsLabel(n) {
   return Number((n / 24).toFixed(1)) + " 秒";
 }
+function durationControl(id, label, min, max, value, text, ticks, format) {
+  return `<div class="durationBox">
+    <div class="between"><button type="button" data-duration-step="-1" title="缩短">−</button>
+    <output ${id === "durationSlider" ? 'id="seconds"' : ""}>${text}</output>
+    <button type="button" data-duration-step="1" title="延长">＋</button></div>
+    <input type="range" id="${id}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${label}" aria-valuetext="${text}">
+    <div class="between ticks">${ticks.map(n => `<button type="button" data-seconds="${n}">${format(n)}</button>`).join("")}</div></div>`;
+}
 function timePanel() {
-  const index = Math.max(0, stops.indexOf(cfg.frames));
-  return group(
-    "视频时长",
-    `<div class="durationBox">
- <div class="between"><button data-duration-step="-1" title="缩短">−</button><output id="seconds">${secondsLabel(cfg.frames)}</output><button data-duration-step="1" title="延长">＋</button></div>
- <input type="range" id="durationSlider" min="0" max="${stops.length - 1}" step="1" value="${index}" aria-label="视频时长" aria-valuetext="${secondsLabel(cfg.frames)}">
- <div class="between ticks">${[5, 124, 243, 362, 481, stops.at(-1)].map((n) => `<button data-seconds="${n}">${secondsLabel(n)}</button>`).join("")}</div></div>`,
-  );
+  return group("视频时长", durationControl("durationSlider", "视频时长", 0, stops.length - 1,
+    Math.max(0, stops.indexOf(cfg.frames)), secondsLabel(cfg.frames),
+    [5, 124, 243, 362, 481, stops.at(-1)], secondsLabel));
 }
 function durationIndex(i) {
   cfg.frames = stops[Math.max(0, Math.min(stops.length - 1, i))];
@@ -743,12 +781,79 @@ function durationIndex(i) {
   controls();
 }
 
-function qualityPanel(){
- if(!activeFamily()||presets?.installed?.missing.length)return '<p>当前模式缺少模型或公共组件，请运行安装助手并刷新页面。</p>';
- const f=activeFamily();
- return group("主模型",listButton("family",families().map(k=>[k,modelNames[k]]),f))+
- group("采样方案",listButton("speed",sampling().map(k=>[k,speeds[k]]),cfg.speed[mode()]))+
- (f==="nvfp4"?group("推理精度",listButton("precision",[["fast","NVFP4 · 速度优先"],["high","NVFP4A8 · 精度优先"]],cfg.fidelity)):"");
+// Match the bundled LightX2V v1.0 and Pika Flex adapters. These are
+// selection hints based on the authors' goals, not a quality ranking.
+const samplingHints = {
+  turbo4: "优先速度，适合快速试稿",
+  turbo8: "换一种效果，通常比 4 步慢",
+  pika_fl2va: "关注画面风格、构图和音画同步",
+  pika_ref2va: "结合素材，参考风格和运镜",
+  none: "不加载加速 LoRA，通常较慢",
+};
+function qualityOptions(label, key, current, choices) {
+  const impact = { speed: "步数影响耗时，不能据此判断画质", precision: "影响计算精度，不改变分辨率", family: "可选权重取决于显卡和已安装模型" };
+  return `<div class="qSection" role="group" aria-label="${label}">
+    <div class="qLabel">${label}<span>${impact[key]}</span></div>
+    <div class="qChoices q-${key}">${choices.map(([value, title, hint]) =>
+      `<button type="button" data-set="${key}" data-v="${value}" aria-pressed="${value === current}">
+        <span>${title}</span>${icon("check")}${hint ? `<small>${hint}</small>` : ""}
+      </button>`).join("")}</div></div>`;
+}
+function qualityPanel(state = modelControls()) {
+  const {family, available, options, speed, fidelity, key, inventory} = state;
+  if (!inventory)
+    return "<p>未能读取模型状态。请重启工作台并刷新页面，暂时无需重新下载。</p>";
+  const engine = key === "ref2va" ? "Ref2VA" : "FL2VA";
+  if (inventory.missing.length)
+    return "<p>缺少公共组件，请运行安装助手补齐后刷新页面。</p>";
+  if (!family)
+    return `<p>当前模式需要 ${engine}，请在安装助手中选择该模型，安装后刷新页面。</p>`;
+  const note = inventory.legacy ? "旧版后台仅支持当前权重，切换其他主模型需重启工作台" : "当前模式使用的主模型";
+  const model = available.length === 1
+    ? `<div class="qModel" title="${note}"><span>主模型</span><strong>${engine} · ${modelNames[family]}</strong></div>`
+    : qualityOptions("主模型 · " + engine, "family", family, available.map(f => [f, modelNames[f],
+        {int4:"通用轻量，适合 30、40 系",nvfp4:"50 系原生加速",int8:"权重较大，适合对照"}[f]]));
+  const sampler = qualityOptions("采样方案", "speed", speed,
+    options.map(k => [k, speeds[k], samplingHints[k]]));
+  const precision = available.includes("nvfp4") ? qualityOptions("推理精度", "precision", fidelity, [
+    ["fast", "速度优先", "NVFP4 · 适合日常生成"],
+    ["high", "更高精度", "NVFP4A8 · 可能更慢"],
+  ]) : "";
+  const advice = {
+    turbo4: "LightX2V 的快速方案。想先看构图、试提示词或一次生成多个版本，可以从这里开始。",
+    turbo8: "LightX2V 的另一套加速权重。通常比 4 步慢，构图和动作可能不同。对 4 步的效果不满意时可以试试。",
+    pika_fl2va: "Pika Flex 训练时兼顾画面美感和指令跟随。重视人物构图、镜头风格或声音与动作的配合时，可以试试。",
+    pika_ref2va: "Pika Flex 支持组合图片、视频和声音。想参考场景风格、镜头运动或主体外观时，可以选它。",
+    none: "沿用当前 H3 主模型，关闭加速 LoRA。25 步是工作台的设置，无需另下主模型。",
+  };
+  if(key==="ref2va" && inventory.edit_turbo){
+    for(const k of inventory.edit_turbo)
+      advice[k]="使用现有首尾帧 Turbo 加速全能参考，支持图片、视频和音频。跨模型使用，效果可能随素材变化。";
+  }
+  if (!presets.pika_lcm) {
+    const notice = "当前后台使用旧版采样。重启更新后的工作台并刷新，即可使用 Pika 六步新参数和首尾帧。";
+    if (state.taskMode === "fl2va") for (const key of options) advice[key] = notice;
+    else advice.pika_fl2va = advice.pika_ref2va = notice;
+  }
+  // Stack all applicable descriptions in one grid cell. The longest wrapped
+  // message determines the height at the current width and font size.
+  const tips = options.map(k => `<span data-tip="${k}" aria-hidden="${k !== speed}">${advice[k]}</span>`).join("");
+  return `<section class="qualityOptions">${model}${sampler}${precision}<p class="qAdvice" aria-live="polite" aria-atomic="true">${tips}</p></section>`;
+}
+
+function syncQualityChoices(root = $("#popup"), {family, speed, fidelity} = modelControls()) {
+  const selected = {family, speed, precision: family === "nvfp4" ? fidelity : null};
+  for (const button of root.querySelectorAll(".qChoices [data-set]")) {
+    const {set, v} = button.dataset;
+    button.setAttribute("aria-pressed", String(selected[set] === v));
+    button.disabled = set === "precision" && family !== "nvfp4";
+  }
+  const label = root.querySelector(".q-precision")?.previousElementSibling?.querySelector("span");
+  if (label) label.textContent = family === "nvfp4" ? "影响计算精度，不改变分辨率" : "当前模型使用固定精度，仅 NVFP4 可切换";
+  for (const tip of root.querySelectorAll("[data-tip]")) {
+    const hidden = String(tip.dataset.tip !== selected.speed);
+    if (tip.getAttribute("aria-hidden") !== hidden) tip.setAttribute("aria-hidden", hidden);
+  }
 }
 function advanced(){
  return `<details id="advanced"><summary>高级参数</summary>
@@ -764,6 +869,7 @@ function popup(name = "", keep = false) {
     top = keep ? box.scrollTop : 0;
   const previous = pop;
   pop = name;
+  $("#quality").setAttribute("aria-expanded", String(name === "quality"));
   const animate = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   const folded = { opacity: 0, transform: "translateY(12px) scale(.985)" };
   const open = { opacity: 1, transform: "translateY(0) scale(1)" };
@@ -808,8 +914,20 @@ function popup(name = "", keep = false) {
           ? timePanel()
           : qualityPanel()) +
       `<small>${mode() === "ref2va" ? "Ref2VA" : "FL2VA"} · ${precisionLabel(activeFamily(),cfg.fidelity)} · ${speeds[cfg.speed[mode()]]}</small>`;
+  if (name === "quality" && box.querySelector(".qModel")) {
+    box.querySelector(".bar .grow").after(box.querySelector(".qModel"));
+  }
   if (was && $("#advanced")) $("#advanced").open = true;
   box.classList.toggle("shortPanel", name === "duration" || name === "quality");
+  box.classList.toggle("qualityPanel", name === "quality");
+  syncQualityChoices();
+  if (!keep || previous !== name) positionShortPanel();
+  box.querySelectorAll("input[type=range]").forEach(paintRange);
+  box.scrollTop = top;
+}
+
+function positionShortPanel() {
+  const name = pop, box = $("#popup");
   if (name === "duration" || name === "quality") {
     const r = $("#" + name).getBoundingClientRect(),
       d = $("#dock").getBoundingClientRect();
@@ -822,10 +940,8 @@ function popup(name = "", keep = false) {
         ),
       ) + "px";
   } else box.style.left = "";
-  box.querySelectorAll("input[type=range]").forEach(paintRange);
-  box.scrollTop = top;
 }
-
+window.addEventListener("resize", positionShortPanel);
 function setSize(w, h) {
   cfg.aspect = nearest(w / h) || "智能";
   const i =
@@ -841,15 +957,44 @@ function setChoice(k, v) {
   }
 
   if (k === "frames") cfg.frames = +v;
-  if (k === "quality") {
-    cfg.fidelity = v === "高质量" ? "high" : "fast";
-    cfg.speed[mode()] =
-      mode() === "ref2va" ? "pika_ref2va" : v === "极速" ? "turbo4" : "turbo8";
+  if (["family", "speed", "precision"].includes(k)) {
+    selectModel(modelControls(), k, v);
+    controls();
+    syncQualityChoices();
+    return;
   }
   controls();
-  popup(pop === "settings" ? pop : "", true);
+  if (pop === "settings") syncSizeChoices();
+  else popup();
 }
+function changeEditReference(opt,id,next=null){
+  const old=editTag(opt,id),index=opt.refs.indexOf(id);
+  if(index<0 || next===id)return;
+  opt.refs.splice(index,1);
+  if(next){
+    addReference(opt,next);
+    opt.refs.splice(opt.refs.indexOf(next),1);
+    opt.refs.splice(index,0,next);
+  }
+  opt.text=(opt.text||"").replace(/@(?:图|视频|音频)\d+/g,t=>t===old?(next?editTag(opt,next):""):t);
+  if(!opt.text.trim()) opt.text="";
+  if(continuationSettings().opt===opt) editStory.value=opt.text;
+}
+function editingAssets(){return continuationDialog.open && drawer==="assets"}
 function pick(id) {
+  if(editingAssets()){
+    const {opt}=continuationSettings();
+    if(replacing){changeEditReference(opt,replacing,id);closeDrawer();updateContinuation();return}
+    if(editStory.value[editStory.selectionStart-1]==="@"){
+      closeDrawer();
+      return insertEditTag(id);
+    }
+    if(opt.refs.includes(id)) changeEditReference(opt,id);
+    else addReference(opt,id);
+    drawDrawer();
+    updateContinuation();
+    return;
+  }
   if (replacing) return replaceReference(replacing, id);
   if (frameMode) {
     if (asset(id)?.kind !== "image") throw Error("首尾帧需要图片");
@@ -897,6 +1042,7 @@ function sendFiles(form, count) {
 }
 async function upload(files, select = true, target = slot) {
   if (!files.length) return [];
+  if (select) unfoldComposer();
   if (replacing && files.length !== 1) throw Error("替换时请选择一份素材");
   const replaceTarget = replacing;
   if (
@@ -966,6 +1112,7 @@ async function upload(files, select = true, target = slot) {
 function closeDrawer() {
   replacing = "";
   if ($("#drawer").contains($("#toast"))) document.body.append($("#toast"));
+  if($("#drawer").contains($("#files"))) document.body.append($("#files"));
   $("#drawer").close();
   drawer = "";
   slot = "";
@@ -974,6 +1121,7 @@ function openDrawer(k) {
   stopHover();
   popup();
   drawer = k;
+  if(editingAssets()) $("#drawer").append($("#files"));
   drawDrawer();
   $("#drawer").showModal();
 }
@@ -985,18 +1133,20 @@ function drawDrawer() {
     trash: "回收站",
   }[drawer];
   let html = "";
+  const editing=editingAssets(), selected=editing?continuationSettings().opt.refs:refs;
+  const frames=!editing && frameMode;
   if (drawer === "assets")
     html =
       `<div class="assetTools"><button class="dropZone" data-do="upload">${icon("upload")}<strong id="uploadLabel">拖入素材或点击上传</strong><small>图片、视频、音频 · 支持多选和 Ctrl + V 粘贴</small></button>
- <div class="between"><small>${replacing ? "选择或上传同类型素材，正文引用会同步替换" : frameMode ? "选择图片填入" + (slot === "last" ? "尾帧" : "首帧") : "已选 " + refs.length + " 个 · 按选择顺序引用"}</small>
- ${replacing ? "" : slot && ((slot === "first" && last) || (slot === "last" && first)) ? btn("copyOtherFrame", slot === "first" ? "使用尾帧图" : "使用首帧图", "", "link") : ""}${slot ? btn("emptySlot", "清空该帧") : refs.length ? btn("clearRefs", "取消全选") : ""}${btn("closeDrawer", "完成", "", "primary")}</div></div>` +
+ <div class="between"><small>${replacing ? "选择或上传同类型素材，正文引用会同步替换" : frames ? "选择图片填入" + (slot === "last" ? "尾帧" : "首帧") : "已选 " + selected.length + " 个 · 按选择顺序引用"}</small>
+ ${replacing ? "" : slot && ((slot === "first" && last) || (slot === "last" && first)) ? btn("copyOtherFrame", slot === "first" ? "使用尾帧图" : "使用首帧图", "", "link") : ""}${slot ? btn("emptySlot", "清空该帧") : selected.length ? btn("clearRefs", "取消全选") : ""}${btn("closeDrawer", "完成", "", "primary")}</div></div>` +
       assets
         .filter((a) => !replacing || a.kind === asset(replacing)?.kind)
         .slice()
         .reverse()
         .map(
           (a) =>
-            `<div class="asset"><button data-pick="${a.id}" class="${ids(params()).includes(a.id) ? "on" : ""}">${a.kind === "image" ? `<img loading="lazy" src="${assetUrl(a)}" alt="">` : icon("file")}<span>${esc(a.tag)}<br><small>${esc(a.name)}</small></span>${!frameMode && refs.includes(a.id) ? '<b class="order">✓ ' + (refs.indexOf(a.id) + 1) + "</b>" : ""}</button>${btn("delete", icon("trash-2"), "删除素材")}</div>`,
+            `<div class="asset"><button data-pick="${a.id}" class="${(frames?ids(params()):selected).includes(a.id) ? "on" : ""}">${a.kind === "image" ? `<img loading="lazy" src="${assetUrl(a)}" alt="">` : icon("file")}<span>${esc(a.tag)}<br><small>${esc(a.name)}</small></span>${!frames && selected.includes(a.id) ? '<b class="order">✓ ' + (selected.indexOf(a.id) + 1) + "</b>" : ""}</button>${editing?"":btn("delete", icon("trash-2"), "删除素材")}</div>`,
         )
         .join("");
   if (drawer === "prefs")
@@ -1016,6 +1166,7 @@ function drawDrawer() {
 }
 function reuse(t) {
   const p = t.params;
+  if (p.mode === "continuation") return openContinuation(t, p);
   if (ids(p).some((id) => !asset(id)))
     throw Error("原素材已缺失，无法完整复用。可复制提示词后重新选图。");
   frameMode = p.mode === "fl2va";
@@ -1036,9 +1187,11 @@ function reuse(t) {
   closeDrawer();
   popup();
   controls();
-  prompt.focus();
+  restoreRange();
 }
 async function submit() {
+  if (!presets?.installed) throw Error("未能读取模型状态，请刷新页面或重启工作台");
+  if (!activeFamily() || presets.installed.missing.length) throw Error("当前模式缺少模型或公共组件，请检查安装");
   chipify();
   if (sizePending) throw Error("正在读取参考画幅");
   if (uploading) throw Error("素材正在上传，请稍候");
@@ -1057,6 +1210,7 @@ async function submit() {
   if (!Number.isInteger(cfg.batch) || cfg.batch < 1 || cfg.batch > 20)
     throw Error("批量数量为 1 至 20");
   Object.assign(p, planPayload(schedule, when, idleMinutes, releaseVram));
+  if (presets.installed.legacy) delete p.family;
   if (p.mode === "t2v" && /@(?:图|视频|音频)\d+/.test(p.prompt))
     throw Error("提示词含素材标签，请先选择参考素材");
   const total = cfg.batch;
@@ -1082,11 +1236,1011 @@ function closeViewer() {
   hidePeek();
   if (!viewer.open) return;
   player.pause();
+  resetCompare();
   player.removeAttribute("src");
   player.load();
   viewer.close();
   current = null;
 }
+const continuationDialog = $("#continuation");
+const continuationForm = $("#continuationForm");
+let continuationInfo;
+const frameVideos = all("#framePair video");
+const timeline = continuationForm.elements.timeline;
+let stripVideo, previewRequest, stripObserver;
+
+function releasePreviews() {
+  stripObserver?.disconnect();
+  stripObserver = null;
+  cancelAnimationFrame(previewRequest);
+  for (const video of [...frameVideos, stripVideo].filter(Boolean)) {
+    video.onloadedmetadata = video.onseeked = video.onerror = null;
+    video.removeAttribute("src");
+    video.load();
+  }
+  stripVideo = null;
+}
+continuationDialog.addEventListener("close", releasePreviews);
+
+// Seek inside each frame, away from timestamp rounding at the frame boundary.
+function frameTime(index) {
+  return (index + 0.5) / continuationInfo.fps;
+}
+function loadPreviews(source) {
+  releasePreviews();
+  $("#frameError").hidden = true;
+  const url = "/files/output/" + encodeURIComponent(source);
+  for (const video of frameVideos) {
+    video.onerror = () => ($("#frameError").hidden = false);
+    video.onloadedmetadata = () => (video.currentTime = frameTime(+video.dataset.frame));
+    video.src = url;
+  }
+  // One independent decoder fills the overview without moving either preview.
+  const canvas = $("#frameTrack canvas"), ctx = canvas.getContext("2d");
+  const video = stripVideo = document.createElement("video");
+  video.muted = true;
+  video.preload = "auto";
+  const count = Math.min(continuationInfo.frames, Math.max(1, Math.round(editTrack.clientWidth / 80)));
+  // Cache small samples once. Zoom changes the number of tiles, never their aspect ratio.
+  const samples = [];
+  function paintStrip() {
+    canvas.width = Math.max(1, canvas.clientWidth * 2);
+    canvas.height = Math.max(1, canvas.clientHeight * 2);
+    const tiles = Math.min(count, Math.max(1, Math.round(canvas.clientWidth / 80)));
+    const width = canvas.width / tiles;
+    for (let j = 0; j < tiles; j++) {
+      const sample = samples[Math.round(j * (count - 1) / Math.max(1, tiles - 1))];
+      if (!sample) continue;
+      const scale = Math.max(width / sample.width, canvas.height / sample.height);
+      const w = width / scale, h = canvas.height / scale;
+      ctx.drawImage(sample, (sample.width - w) / 2, (sample.height - h) / 2,
+        w, h, j * width, 0, width, canvas.height);
+    }
+  }
+  stripObserver = new ResizeObserver(paintStrip);
+  stripObserver.observe(canvas);
+  let i = 0;
+  function seekSample() {
+    const index = Math.round(i * (continuationInfo.frames - 1) / Math.max(1, count - 1));
+    video.currentTime = frameTime(index);
+  }
+  video.onloadedmetadata = seekSample;
+  video.onseeked = () => {
+    const sample = document.createElement("canvas");
+    const scale = 200 / Math.min(video.videoWidth, video.videoHeight);
+    sample.width = Math.round(video.videoWidth * scale);
+    sample.height = Math.round(video.videoHeight * scale);
+    sample.getContext("2d").drawImage(video, 0, 0, sample.width, sample.height);
+    samples.push(sample);
+    paintStrip();
+    if (++i < count) seekSample();
+    else {
+      video.removeAttribute("src");
+      video.load();
+    }
+  };
+  video.src = url;
+}
+
+const track = $("#frameTrack");
+const handles = $("#cutHandles");
+// Cuts are shared frame boundaries. Only the selected interval is rendered.
+function clipAt(cuts,frame) {
+  return Math.max(0,cuts.findIndex(n=>n>frame)-1);
+}
+function hasEdit(clip) { return !!clip.text?.trim() || clip.refs.length>0 }
+function activateClip(info) {
+  const text=info.clips[info.selected].text||"";
+  if(info.direction==="replace" && editStory.value!==text) editStory.value=text;
+}
+function rememberCuts(info) {
+  info.undo.push({clips:[...info.clips],cuts:[...info.cuts],selected:info.selected,cursor:info.cursor});
+  if(info.undo.length>100) info.undo.shift();
+}
+function scrubClip(frame) {
+  const info=continuationInfo;
+  info.cursor=Math.max(0,Math.min(info.frames-1,Math.round(frame)));
+  info.selected=clipAt(info.cuts,info.cursor);
+  activateClip(info);
+  updateContinuation();
+}
+function splitClip() {
+  stopFramePlayback();
+  const info=continuationInfo, at=info.cursor;
+  if(!at) return;
+  rememberCuts(info);
+  const i=info.cuts.indexOf(at);
+  if(i>0){
+    const left=info.clips[i-1],right=info.clips[i];
+    info.clips.splice(i-1,2,hasEdit(right)?right:left);
+    info.cuts.splice(i,1);
+  } else {
+    const j=clipAt(info.cuts,at);
+    info.clips.splice(j+1,0,structuredClone(info.clips[j]));
+    info.cuts.splice(j+1,0,at);
+  }
+  scrubClip(at);
+}
+$("#splitClip").onclick=splitClip;
+$("#undoCut").onclick=()=>{
+  stopFramePlayback();
+  const info=continuationInfo;
+  if(info.undo.length) Object.assign(info,info.undo.pop());
+  activateClip(info);
+  updateContinuation();
+};
+function paintCuts({split,resume,frames}) {
+  const info=continuationInfo, cuts=info.cuts;
+  track.style.setProperty("--cut-a",100*split/frames+"%");
+  track.style.setProperty("--cut-b",100*resume/frames+"%");
+  track.classList.toggle("narrowClip",(resume-split)*track.clientWidth/frames<38);
+  const edited=$("#editedMarks"), visible=[];
+  info.clips.forEach((clip,i)=>{
+    if(i!==info.selected && hasEdit(clip)) visible.push([cuts[i],cuts[i+1]]);
+  });
+  const signature=frames+"/"+JSON.stringify(visible);
+  if(edited.dataset.key!==signature){
+    edited.dataset.key=signature;
+    edited.innerHTML=visible.map(([a,b])=>'<span title="已编辑 · '+continuationSeconds(a)+'–'+continuationSeconds(b)+' 秒" style="left:'+100*a/frames+'%;width:'+100*(b-a)/frames+'%"><b>✓ 已编辑</b></span>').join("");
+  }
+  const marks=$("#clipCuts"), key=frames+"/"+cuts.join(",");
+  if(marks.dataset.key!==key){
+    marks.dataset.key=key;
+    marks.innerHTML=cuts.slice(1,-1).map(n=>'<i style="left:'+100*n/frames+'%"></i>').join("");
+  }
+  for(const side of ["left","right"]){
+    const grip=handles.querySelector('[data-side='+side+']'), range=grip.querySelector("input");
+    const left=side==="left",pos=left?split:resume;
+    grip.style.left=100*pos/frames+"%";
+    range.min=left?(cuts[info.selected-1]??0):split+1;
+    range.max=left?resume-1:(cuts[info.selected+2]??frames);
+    range.value=pos;
+    range.setAttribute("aria-valuetext",continuationSeconds(pos)+" 秒");
+    grip.title=left?"拖动调整起点":"拖动调整终点";
+  }
+  $("#undoCut").disabled=!info.undo.length;
+  $("#splitClip").disabled=!info.cursor && !playback;
+  $("#splitClip").title=info.cursor && cuts.includes(info.cursor)?"移除此切点，合并左右两段":"在播放头处分割，也可双击时间轴";
+  $("#splitClip span").textContent=info.cursor && cuts.includes(info.cursor)?"合并":"分割";
+  $("#frameCursor").style.left=100*info.cursor/frames+"%";
+  $("#frameBack").disabled=!info.cursor;
+  $("#frameNext").disabled=info.cursor>=frames-1;
+  $("#frameBack").title="前一帧";
+  $("#frameNext").title="后一帧";
+  $("#framePosition").textContent=continuationSeconds(info.cursor)+" 秒 · 选中 "+continuationSeconds(split)+"–"+continuationSeconds(resume)+" 秒";
+}
+function resizeClip(base,side,frame) {
+  const info=continuationInfo, cuts=[...base.cuts], i=base.selected;
+  let a=cuts[i], b=cuts[i+1];
+  if(side==="left") a=Math.max(cuts[i-1]??0,Math.min(b-1,frame));
+  else b=Math.min(cuts[i+2]??info.frames,Math.max(a+1,frame));
+  cuts.splice(i,2,a,b);
+  info.cuts=[...new Set([0,...cuts,info.frames])];
+  info.clips=info.cuts.slice(0,-1).map((lo,j)=>{
+    if(lo===a) return base.clips[i];
+    const old=base.clips[clipAt(base.cuts,lo<a?lo:info.cuts[j+1]-1)];
+    return old===base.clips[i]?structuredClone(info.options.replace):old;
+  });
+  info.selected=info.cuts.indexOf(a);
+  activateClip(info);
+  info.cursor=side==="left"?a:b-1;
+  updateContinuation();
+}
+for(const range of handles.querySelectorAll("input")){
+  range.oninput=()=>{
+    stopFramePlayback();
+    rememberCuts(continuationInfo);
+    resizeClip(continuationInfo.undo.at(-1),range.parentElement.dataset.side,+range.value);
+  };
+}
+let cutDrag=null;
+function boundaryAt(e) {
+  const rect=track.getBoundingClientRect();
+  return (e.clientX-rect.left)*continuationInfo.frames/rect.width;
+}
+handles.onpointerdown=e=>{
+  if(!e.isPrimary || e.button!==0) return;
+  e.preventDefault();
+  stopFramePlayback();
+  const info=continuationInfo,side=e.target.closest("[data-side]")?.dataset.side;
+  const at=boundaryAt(e);
+  cutDrag={id:e.pointerId,side,origin:at,pos:info.cuts[info.selected+Number(side==="right")]};
+  handles.setPointerCapture(e.pointerId);
+  if(!side){
+    const snap=info.cuts.slice(1,-1).find(n=>Math.abs(n-at)*track.clientWidth/info.frames<4);
+    scrubClip(snap??Math.floor(at));
+  }
+};
+handles.onpointermove=e=>{
+  const drag=cutDrag;
+  if(!drag || drag.id!==e.pointerId) return;
+  const at=boundaryAt(e);
+  if(!drag.side) return scrubClip(Math.floor(at));
+  const frame=drag.pos+Math.round(at-drag.origin);
+  if(!drag.base){
+    if(frame===drag.pos) return;
+    rememberCuts(continuationInfo);
+    drag.base=continuationInfo.undo.at(-1);
+  }
+  resizeClip(drag.base,drag.side,frame);
+};
+handles.onlostpointercapture=()=>{cutDrag=null};
+handles.ondblclick=e=>{
+  if(!e.target.closest("[data-side]")) splitClip();
+};
+
+const edgeCount = $("#edgeCount");
+const editTrack = $("#editTrack"), lengthGrip = $("#lengthGrip");
+// Reserve some room to pull outward. As the clip grows, zoom out and
+// progressively consume this space, reaching the far edge at the last stop.
+const runway = 0.15;
+function drawScale(frames) {
+  const scale = $(".frameScale");
+  if (scale.dataset.frames === String(frames)) return;
+  scale.dataset.frames = frames;
+  scale.innerHTML = Array.from({length:7}, (_,i) =>
+    `<span>${Number((i * frames / continuationInfo.fps / 6).toFixed(2))}s</span>`).join("");
+}
+function showEdgePlan({direction, frames, removed, added, total, maxOverlap, renderFrames}) {
+  const stops = continuationInfo.render_stops, max = stops.at(-1);
+  // Hold the scale while moving the segment or trimming its source end.
+  const spans = continuationInfo.spans;
+  const span = spans[direction] = Math.max(total, spans[direction] ?? total + runway * (max - renderFrames));
+  editTrack.classList.toggle("prepend", direction === "before");
+  editTrack.style.setProperty("--film", 100 * total / span + "%");
+  editTrack.style.setProperty("--source", 100 * frames / total + "%");
+  editTrack.style.setProperty("--generated", 100 * added / total + "%");
+  editTrack.classList.toggle("closeGrips", editTrack.clientWidth * added / span < 42);
+  lengthGrip.setAttribute("aria-valuemin", stops.find(n => n >= removed + 1 + (renderFrames-added)));
+  lengthGrip.setAttribute("aria-valuemax", max);
+  lengthGrip.setAttribute("aria-valuenow", renderFrames);
+  lengthGrip.setAttribute("aria-valuetext", continuationDurationLabel(renderFrames));
+  const seconds = n => continuationSeconds(n) + " 秒";
+  $("#extension span").textContent = "新增空白 · " + seconds(added - removed);
+  $("#edgeEquation").innerHTML = `重叠 ${seconds(removed)} ＋ 新增 ${seconds(added - removed)} ＝ 实际接入 ${seconds(added)}<small>生成 ${seconds(renderFrames)}${renderFrames>added ? "，去掉 1 帧重复画面" : ""}</small>`;
+  $("#edgePlan").classList.toggle("prepend", direction === "before");
+  edgeCount.max = maxOverlap;
+  edgeCount.value = removed;
+  const lengths = [frames - removed, removed, added - removed];
+  const labels = ["保留", "替换", "新增"];
+  lengths.forEach((n, i) => {
+    const label = $(".edgeLegend").children[i];
+    label.textContent = labels[i] + " " + continuationSeconds(n) + " 秒";
+    label.title = n + " 帧";
+  });
+  $("#frameSelection span").textContent = "将替换 · " + removed + " 帧";
+}
+function updateFrames(settings) {
+  const { direction, middle, frames, split, resume, removed, maxOverlap } = settings;
+  const before = direction === "before";
+  const edge = !middle;
+  const replacing = direction === "replace";
+  const first = replacing ? continuationInfo.cursor : middle ? split-1 : before ? removed : frames-1-removed;
+  const last = middle ? Math.min(frames-1,resume) : first;
+  const cursor = middle ? split : first;
+  track.classList.toggle("edge",edge);
+  previewSound.hidden = false;
+  editTrack.classList.toggle("edges",edge);
+  lengthGrip.hidden = $("#extension").hidden = $("#generatedSpan").hidden = !edge;
+  drawScale(edge ? settings.total : frames);
+  $("#edgePlan").hidden = edgeCount.disabled = !edge;
+  if (edge) showEdgePlan(settings);
+  track.classList.toggle("clipEdit",replacing);
+  $("#clipTools").hidden=!replacing;
+  timeline.hidden=replacing;
+  $("#frameCursor").hidden=false;
+  handles.hidden = !replacing;
+  $("#cutSummary").hidden = !middle || replacing;
+  if (replacing) {
+    paintCuts(settings);
+  } else {
+    delete $("#framePair").dataset.active;
+    $("#cutSummary").classList.remove("replacing");
+    $("#cutDescription").textContent = middle ?
+      `在第 ${split} 帧和第 ${split + 1} 帧之间插入新片段，保留原片全部画面。` : "";
+    timeline.min = middle ? 1 : before ? 0 : frames - 1 - maxOverlap;
+    timeline.max = !middle && before ? maxOverlap : frames - 1;
+    timeline.value = cursor;
+    timeline.disabled = frames < 2;
+    timeline.setAttribute("aria-label", middle ? "插入位置" : "拖动调整重叠范围");
+    $("#frameBack").disabled = cursor <= +timeline.min;
+    $("#frameNext").disabled = cursor >= +timeline.max;
+    $("#frameBack").title = "前一帧";
+    $("#frameNext").title = "后一帧";
+    const position = middle ? `插入点 · ${continuationSeconds(split)} 秒` :
+      `拖中间平移 · 白色端调重叠 · 紫色端调新增`;
+    $("#framePosition").textContent = position;
+    timeline.setAttribute("aria-valuetext", middle ? position : "重叠 " + removed + " 帧");
+    $("#frameCursor").style.left = 100 * (middle || before ? cursor : cursor + 1) / frames + "%";
+  }
+  const selection = $("#frameSelection");
+  selection.hidden = !removed;
+  selection.style.left = 100 * (middle ? split : before ? 0 : frames - removed) / frames + "%";
+  selection.style.width = 100 * removed / frames + "%";
+  frameVideos.forEach((video, i) => {
+    const index = i ? last : first;
+    video.parentElement.hidden = i===1 && (!middle || replacing);
+    const caption = video.nextElementSibling;
+    caption.hidden=replacing;
+    caption.querySelector("span").textContent = middle ? (i ? "后一帧" : "前一帧") + " · 第 " + (index + 1) + " 帧" :
+      (before ? "补拍结束帧" : "续拍起始帧") + " · 第 " + (index + 1) + " 帧";
+    video.dataset.frame = index;
+  });
+  cancelAnimationFrame(previewRequest);
+  previewRequest = requestAnimationFrame(() => {
+    for (const video of frameVideos) {
+      const time = frameTime(+video.dataset.frame);
+      if (video.readyState && Math.abs(video.currentTime - time) > 0.0001)
+        video.currentTime = time;
+    }
+  });
+}
+function moveFrame(delta) {
+  if (!handles.hidden) {
+    stopFramePlayback();
+    scrubClip(continuationInfo.cursor+delta);
+    return;
+  }
+  timeline.value = +timeline.value + delta;
+  timeline.dispatchEvent(new Event("input", { bubbles: true }));
+}
+$("#frameBack").onclick = () => moveFrame(-1);
+$("#frameNext").onclick = () => moveFrame(1);
+
+const continuationSeconds = frames => String(Number((frames / continuationInfo.fps).toFixed(3)));
+const extendPanel = $("#extendPanel");
+const extendTrigger = name => continuationForm.querySelector(`[data-panel="${name}"]`);
+for (const trigger of continuationForm.querySelectorAll("[data-panel]"))
+  trigger.popoverTargetElement = extendPanel;
+let playback = 0;
+function continuationSettings() {
+  const info = continuationInfo;
+  const { direction, frames, config, installed } = info;
+  const replacing = direction === "replace";
+  const middle = replacing || direction === "middle";
+  const opt = replacing ? info.clips[info.selected] : info.options[direction], hard = opt.engine==="fl2va";
+  const model = modelControls(opt.engine, config, installed);
+  const edge = !middle;
+  const split = replacing ? info.cuts[info.selected] : middle ? info.insertAt : null;
+  const resume = replacing ? info.cuts[info.selected+1] : split;
+  const anchors = hard ? (edge ? 1 : middle ? Number(split>0)+Number(resume<frames) : 0) : 0;
+  const native = opt.native ?? info.lengths[direction];
+  const maxOverlap = Math.min(frames-1,native-anchors-1);
+  const overlap = edge ? Math.min(info.overlaps[direction],maxOverlap) : 0;
+  const start = direction==="before" ? 0 : middle ? split : frames-overlap;
+  const end = middle ? resume : direction==="before" ? overlap : frames;
+  const removed = end-start;
+  const whole=replacing && start===0 && end===frames;
+  const renderFrames = opt.keep ? info.render_stops.find(n=>n>=removed+anchors) || 0 : native;
+  const added = opt.keep ? removed : renderFrames-anchors;
+  return {direction,middle,whole,edge,start,end,opt,hard,frames,overlap,maxOverlap,split,resume,removed,added,
+    total:frames-removed+added,renderFrames,anchors,model};
+}
+
+function stopFramePlayback() {
+  cancelAnimationFrame(playback);
+  playback = 0;
+  if (track.classList.contains("previewing")) {
+    track.classList.remove("previewing");
+    const video = frameVideos[0];
+    video.pause();
+    video.onended = null;
+    if(continuationInfo.direction==="replace"){
+      const {start,end}=continuationSettings();
+      if(continuationDialog.open) scrubClip(Math.max(start,Math.min(end-1,Math.floor(video.currentTime*continuationInfo.fps))));
+    } else if (video.readyState) video.currentTime = frameTime(+video.dataset.frame);
+    video.nextElementSibling.hidden = continuationInfo.direction==="replace";
+    frameVideos[1].parentElement.hidden=continuationInfo.direction!=="middle";
+  }
+  const button = $("#framePlay");
+  button.innerHTML = icon("play");
+  button.title = "播放原片";
+  button.setAttribute("aria-label", button.title);
+}
+function seekFrame(value) {
+  timeline.value = value;
+  const info = continuationInfo, cursor = Number(timeline.value);
+  if (info.direction === "middle") info.insertAt = cursor;
+  else info.overlaps[info.direction] = info.direction === "before" ? cursor : info.frames - 1 - cursor;
+  updateContinuation();
+}
+function setOverlap(n) {
+  stopFramePlayback();
+  seekFrame(continuationInfo.direction === "before" ? n : continuationInfo.frames - 1 - n);
+}
+edgeCount.oninput = () => {
+  if (edgeCount.value !== "" && edgeCount.validity.valid) setOverlap(+edgeCount.value);
+};
+edgeCount.onblur = () => setOverlap(Math.round(+edgeCount.value || 0));
+edgeCount.onkeydown = e => {
+  if (e.key === "Enter") { e.preventDefault(); edgeCount.blur(); }
+};
+// Measure from the retained end, mirroring the same geometry for head edits.
+function edgeFraction(e) {
+  const box = editTrack.getBoundingClientRect();
+  const x = (e.clientX - box.left) / box.width;
+  return continuationInfo.direction === "before" ? 1 - x : x;
+}
+let edgeDrag = null;
+const seamGrip = $("#frameCursor"), blank = $("#extension");
+seamGrip.title = "按生成档位调整重叠，固定新增时长。拖动中间可逐帧平移";
+function nearestStop(target, min, max = Infinity) {
+  return continuationInfo.render_stops.filter(n => n >= min && n <= max)
+    .reduce((best, n) => Math.abs(n - target) < Math.abs(best - target) ? n : best);
+}
+function dragLength(target, span) {
+  const info = continuationInfo, dir = info.direction;
+  const next = nearestStop(target, info.overlaps[dir] + 1 + continuationSettings().anchors);
+  if (next === info.lengths[dir]) return;
+  info.lengths[dir] = next;
+  info.spans[dir] = span?.(next);
+  updateContinuation();
+}
+function beginEdgeDrag(e, kind) {
+  if (!track.classList.contains("edge") || !e.isPrimary || e.button !== 0 || edgeDrag) return;
+  e.preventDefault();
+  stopFramePlayback();
+  const info = continuationInfo;
+  const {direction, frames, removed, renderFrames, total} = continuationSettings();
+  const span = info.spans[direction], max = info.render_stops.at(-1);
+  // Only the outer grip zooms continuously. Invert that zoom during dragging
+  // so the end follows the pointer, even after a previous move or trim.
+  const zoom = max === renderFrames ? 1 - runway :
+    Math.max(0, Math.min(.95, 1 - (span - total) / (max - renderFrames)));
+  edgeDrag = {id:e.pointerId, kind, origin:edgeFraction(e), span, zoom, frames,
+    removed, renderFrames, total, direction};
+  (kind === "outer" ? lengthGrip : timeline).focus({preventScroll:true});
+  editTrack.classList.toggle("moving", kind === "move");
+  editTrack.setPointerCapture(e.pointerId);
+}
+seamGrip.onpointerdown = e => beginEdgeDrag(e, "inner");
+lengthGrip.onpointerdown = e => beginEdgeDrag(e, "outer");
+blank.onpointerdown = $("#frameSelection").onpointerdown = e => beginEdgeDrag(e, "move");
+timeline.onpointerdown = e => {
+  if (!track.classList.contains("edge") || !e.isPrimary || e.button !== 0) return;
+  const info = continuationInfo;
+  const boundary = Math.round(edgeFraction(e) * info.spans[info.direction]);
+  // The hatched replacement and the blank extension belong to one segment.
+  if (boundary >= info.frames - info.overlaps[info.direction]) return beginEdgeDrag(e, "move");
+  e.preventDefault();
+  setOverlap(info.frames - boundary);
+  beginEdgeDrag(e, "move");
+};
+editTrack.onlostpointercapture = e => {
+  if (edgeDrag?.id !== e.pointerId) return;
+  edgeDrag = null;
+  editTrack.classList.remove("moving");
+};
+editTrack.onpointermove = e => {
+  if (edgeDrag?.id !== e.pointerId) return;
+  const {kind, origin, span, zoom, frames, removed, renderFrames, total, direction} = edgeDrag;
+  const info = continuationInfo;
+  if (direction !== info.direction) return;
+  const delta = edgeFraction(e) - origin;
+  const shift = Math.round(delta * span);
+  if (kind === "move") {
+    // Translate both boundaries by the same number of frames.
+    const overlap = Math.max(0, Math.min(frames - 1, renderFrames - 1 - continuationSettings().anchors, removed - shift));
+    const remaining = info.render_stops.at(-1) - renderFrames;
+    info.spans[direction] = Math.max(span, total + removed - overlap + .05 * remaining);
+    if (overlap !== info.overlaps[direction]) setOverlap(overlap);
+  } else if (kind === "inner") {
+    // The far end stays fixed. Every extra overlap frame lengthens the render.
+    const base = renderFrames - removed;
+    const next = nearestStop(renderFrames - shift, base, base + frames - 1);
+    if (next === info.lengths[direction]) return;
+    info.overlaps[direction] = next - base;
+    info.lengths[direction] = next;
+    updateContinuation();
+  } else {
+    // A trim at maximum zoom can leave the outer grip flush with the edge.
+    // Continue scaling when the captured pointer travels beyond the track.
+    const position = Math.max(0, total / span + delta);
+    const x = Math.min(1, position);
+    const change = (x * span - total) / (1 - x * zoom) + (position - x) * span;
+    dragLength(renderFrames + change, next => span + zoom * (next - renderFrames));
+  }
+};
+window.addEventListener("resize", () => {
+  if (continuationDialog.open && editTrack.classList.contains("edges"))
+    showEdgePlan(continuationSettings());
+});
+lengthGrip.onkeydown = e => {
+  const info = continuationInfo, stops = info.render_stops;
+  const i = stops.indexOf(info.lengths[info.direction]);
+  const sign = info.direction === "before" ? -1 : 1;
+  const index = {Home:0, End:stops.length - 1, ArrowLeft:i - sign, ArrowRight:i + sign,
+    ArrowUp:i + 1, ArrowDown:i - 1}[e.key];
+  if (index === undefined) return;
+  e.preventDefault();
+  e.stopPropagation();
+  stopFramePlayback();
+  dragLength(stops[Math.max(0, Math.min(stops.length - 1, index))]);
+};
+$("#framePlay").onclick = () => {
+  if (playback) return stopFramePlayback();
+  const {middle, frames, direction,start,end} = continuationSettings();
+  const button = $("#framePlay");
+  button.innerHTML = icon("pause");
+  button.title = middle ? "暂停" : "停止预览并返回衔接帧";
+  button.setAttribute("aria-label", button.title);
+  // Preview the original independently of the chosen splice boundary.
+  {
+    const video = frameVideos[0];
+    cancelAnimationFrame(previewRequest);
+    track.classList.add("previewing");
+    video.nextElementSibling.hidden = true;
+    video.currentTime = direction==="replace" ? frameTime(continuationInfo.cursor<end-1?continuationInfo.cursor:start) : 0;
+    if(direction==="replace") $("#splitClip").disabled=false;
+    if(middle) frameVideos[1].parentElement.hidden=true;
+    video.onended = stopFramePlayback;
+    const follow = () => {
+      if(direction==="replace" && video.currentTime*continuationInfo.fps>=end) return stopFramePlayback();
+      track.style.setProperty("--playhead", 100 * video.currentTime * continuationInfo.fps / frames + "%");
+      playback = requestAnimationFrame(follow);
+    };
+    follow();
+    video.play().catch(() => { if (video.paused && video.onended) stopFramePlayback(); });
+    return;
+  }
+};
+
+function lengthChange(delta) {
+  if (!delta) return "时长不变";
+  return (delta > 0 ? "延长 " : "缩短 ") + continuationSeconds(Math.abs(delta)) + " 秒";
+}
+function continuationDurationLabel(frames) {
+  return `${frames} 帧 · ${continuationSeconds(frames)} 秒`;
+}
+function durationBreakdown({anchors, added, removed, total, renderFrames}) {
+  if(!renderFrames) return "请拖短选段或在播放头处分割。";
+  const excess = renderFrames-added-anchors;
+  const trim = (anchors ? `去除 ${anchors} 个重复衔接帧，` : "") + (excess>0 ? `裁去末尾 ${excess} 帧，` : "");
+  const replaced = removed ? `替换原片 ${removed} 帧，` : "";
+  return `${trim}实际接入 ${continuationDurationLabel(added)}。${replaced}成片 ${continuationSeconds(total)} 秒（${lengthChange(added - removed)}）。全程原速。`;
+}
+function updateContinuation() {
+  const info = continuationInfo;
+  const settings = continuationSettings();
+  const {direction, renderFrames, model} = settings;
+  updateFrames(settings);
+  for (const b of all("#continuation [data-direction]"))
+    b.setAttribute("aria-pressed", String(b.dataset.direction === direction));
+  $("#continuationPrompt").placeholder = {
+    after: "描述接下来发生的画面和动作，留空自动衔接…",
+    before: "描述原片开始前发生的画面，留空自动衔接…",
+    replace: "描述选中片段要修改的内容，输入 @ 引用素材…",
+    middle: "描述两帧之间的画面和动作，留空自动衔接…",
+  }[direction];
+  const submit = continuationForm.querySelector('[type=submit]');
+  submit.textContent = {whole:"生成编辑 ↑",after:"生成续拍 ↑", before:"生成补拍 ↑", replace:"编辑选段 ↑", middle:"生成插入段 ↑"}[direction];
+  const engine = settings.opt.engine.toUpperCase();
+  paintEdit(settings);
+  const issue = info.installed.missing.length ? "缺少公共组件，请检查安装" :
+    !model.family ? `编辑需要 ${engine}，请先安装兼容模型` :
+    !settings.hard && settings.removed>info.max_render_frames ? "选段过长，请拖短边界或在播放头处分割" :
+    !renderFrames ? "选区超过等长生成上限，请缩短选区或选择自定义时长" : info.busy ? "正在上传参考素材…" : "";
+  submit.disabled = !!issue || info.submitting;
+  const error = $("#continuationError");
+  error.textContent = issue;
+  error.hidden = !issue;
+  const label = model.family ? precisionLabel(model.family, model.fidelity) + " · " + speeds[model.speed] : "缺少模型";
+  renderGenerationControls($("#extendSize"), extendTrigger("duration"), extendTrigger("quality"), {
+    size: "智能 · 跟随原片", locked: true, duration: settings.opt.keep ? "保持时长 · "+continuationSeconds(settings.removed)+" 秒" : "生成 " + continuationSeconds(renderFrames) + " 秒",
+    model: label, title: engine + " · " + label,
+  });
+  updateLengthSummary(settings);
+}
+function updateLengthSummary(settings) {
+  const {renderFrames, total, added, removed} = settings;
+  extendTrigger("duration").title = continuationDurationLabel(renderFrames) + " · " + durationBreakdown(settings);
+  $("#continuationRange").textContent = `成片 ${continuationSeconds(total)} 秒 · ${lengthChange(added - removed)}`;
+}
+
+function positionExtendPanel() {
+  if (!extendPanel.matches(":popover-open")) return;
+  const trigger = extendTrigger(extendPanel.dataset.panel).getBoundingClientRect();
+  const margin = 10;
+  const above = trigger.top - margin, below = innerHeight - trigger.bottom - margin;
+  const up = above >= below;
+  extendPanel.style.maxHeight = Math.max(100, (up ? above : below) - margin) + "px";
+  extendPanel.style.left = Math.max(margin, Math.min(trigger.left,
+    innerWidth - extendPanel.offsetWidth - margin)) + "px";
+  extendPanel.style.top = (up ? trigger.top - margin - extendPanel.offsetHeight : trigger.bottom + margin) + "px";
+}
+window.addEventListener("resize", positionExtendPanel);
+continuationDialog.addEventListener("scroll", positionExtendPanel);
+extendPanel.addEventListener("toggle", () => {
+  if (!extendPanel.matches(":popover-open")) extendPanel.replaceChildren();
+  for (const b of all("#continuation [data-panel]"))
+    b.setAttribute("aria-expanded", String(extendPanel.matches(":popover-open") && b.dataset.panel === extendPanel.dataset.panel));
+});
+function openExtendPanel(name) {
+  stopFramePlayback();
+  const settings = continuationSettings();
+  const {model, renderFrames} = settings;
+  const info = continuationInfo;
+  const titles = {assets:"参考素材",quality:"推理质量", duration:"原生生成时长", settings:"生成设置"};
+  let body;
+  if (name === "quality") body = qualityPanel(model);
+  else if (name === "duration") {
+    const choices = info.render_stops;
+    const ticks = [5, 73, 124, 243, 362, choices.at(-1)].filter(n => choices.includes(n));
+    body = (!settings.hard && (settings.whole || settings.direction==="replace") ? '<label><input type="checkbox" id="keepLength" '+(settings.opt.keep?'checked':'')+'> 保持选区原时长 · 拖动下方滑块可自定义</label>' : '') + durationControl("extendDuration", titles.duration, 0, choices.length - 1,
+      renderFrames ? choices.indexOf(renderFrames) : choices.length-1, renderFrames ? continuationDurationLabel(renderFrames) : "超出等长上限", ticks, secondsLabel) +
+      `<small id="durationBreakdown" aria-live="polite">${durationBreakdown(settings)}</small>`;
+  } else {
+    body = `<label>随机种子<input id="extendSeed" type="number" min="0" max="2147483647" step="1" placeholder="留空随机" value="${esc(info.seed)}"></label>
+      <small>画幅跟随原片 · ${info.width} × ${info.height}</small>
+      <small>声音 · ${$("#editSound [aria-pressed=true]").textContent}</small>`;
+  }
+  extendPanel.dataset.panel = name;
+  extendPanel.innerHTML = `<div class="bar"><h2>${titles[name]}</h2><span class="grow"></span><button type="button" data-dismiss aria-label="收起">${icon("x")}</button></div>` + body;
+  if (name === "quality") syncQualityChoices(extendPanel, model);
+  if (name === "duration") paintRange($("#extendDuration"));
+  if (!extendPanel.matches(":popover-open")) extendPanel.showPopover({source: extendTrigger(name)});
+  extendPanel.scrollTop = 0;
+  positionExtendPanel();
+}
+function selectRenderStop(index) {
+  const info = continuationInfo, choices = info.render_stops;
+  const i = Math.max(0, Math.min(choices.length - 1, index));
+  const opt=continuationSettings().opt;
+  opt.keep=false;
+  if ($("#keepLength")) $("#keepLength").checked=false;
+  if(info.direction==="replace") opt.native=choices[i];
+  else info.lengths[info.direction] = choices[i];
+  delete info.spans[info.direction];
+  const slider = $("#extendDuration"), text = continuationDurationLabel(choices[i]);
+  slider.value = i;
+  slider.setAttribute("aria-valuetext", text);
+  extendPanel.querySelector("output").textContent = text;
+  const settings = continuationSettings();
+  const clamped = settings.edge && info.overlaps[info.direction] !== settings.overlap;
+  if (clamped) info.overlaps[info.direction] = settings.overlap;
+  $("#durationBreakdown").textContent = (clamped ? "重叠已缩至 " + settings.overlap + " 帧，至少保留一帧新增画面。" : "") + durationBreakdown(settings);
+  paintRange(slider);
+  updateContinuation();
+}
+const editLabels={whole:"整段编辑",before:"片头补拍",middle:"中间插入",replace:"局部编辑",after:"片尾续拍"};
+const editStory=$("#continuationPrompt");
+function editTag(opt,id) {
+  return Object.keys(opt.bindings).find(t=>opt.bindings[t]===id) || asset(id)?.tag || "素材缺失";
+}
+function addReference(opt,id) {
+  if (opt.refs.includes(id)) return;
+  const a=asset(id);
+  let tag=a.tag;
+  while (opt.bindings[tag] && opt.bindings[tag]!==id)
+    tag=tag.replace(/\d+$/,n=>String(Number(n)+1));
+  opt.bindings[tag]=id;
+  opt.refs.push(id);
+}
+function paintEdit(s) {
+  const {opt,hard,start,end,frames,whole,added,removed}=s;
+  for(const [id,value] of Object.entries({editEngine:opt.engine,editSound:opt.sound,extendSide:opt.side})){
+    for(const b of all("#"+id+" [data-option]")) b.setAttribute("aria-pressed",String(b.dataset.option===value));
+  }
+  const automatic=whole?opt.wholeAnchor:opt.auto;
+  $("#autoAnchor").checked=automatic;
+  $("#anchorOption").hidden=hard;
+  $("#extendSide").hidden=!whole || hard || added<=removed;
+  const guides=[];
+  if (hard || automatic) {
+    if ((!hard && !s.edge) || start>0 || whole) guides.push(["首帧",Math.max(0,start-1)]);
+    if ((!hard && !s.edge) || end<frames || whole) guides.push(["尾帧",Math.min(frames-1,end)]);
+  }
+  if(!hard && automatic && s.edge){
+    if(s.direction==="before"){
+      if(end) guides.unshift(["原片参考",0]);
+      else guides.push(["运动参考",Math.min(1,frames-1)]);
+    } else if(start<frames) guides.push(["原片参考",frames-1]);
+    else guides.unshift(["运动参考",Math.max(0,frames-2)]);
+  }
+  const auto=$("#autoRefs");
+  while(auto.children.length>guides.length) auto.lastChild.remove();
+  guides.forEach(([label,index],i)=>{
+    let tile=auto.children[i];
+    if (!tile) {
+      tile=document.createElement("span");
+      tile.innerHTML='<video muted playsinline preload="auto"></video>';
+      auto.append(tile);
+    }
+    const v=tile.firstChild, url="/files/output/"+encodeURIComponent(continuationInfo.source);
+    if (v.getAttribute("src")!==url) v.src=url;
+    if (+v.dataset.index!==index || !v.readyState) {
+      v.dataset.index=index;
+      v.onloadedmetadata=()=>{v.currentTime=frameTime(+v.dataset.index)};
+      if(v.readyState) v.onloadedmetadata();
+    }
+    tile.title=label+" · 第 "+(index+1)+" 帧";
+    v.setAttribute("aria-label",tile.title);
+  });
+  const row=$("#editRefs");
+  row.hidden=hard;
+  const html=referenceTiles(opt.refs,id=>esc(editTag(opt,id)),"editMention");
+  if(row.dataset.html!==html){row.innerHTML=html;row.dataset.html=html}
+}
+function insertEditTag(id) {
+  const {opt}=continuationSettings();
+  addReference(opt,id);
+  const pos=editStory.selectionStart;
+  editStory.setRangeText(editTag(opt,id)+" ",pos-Number(editStory.value[pos-1]==="@"),editStory.selectionEnd,"end");
+  if(extendPanel.matches(":popover-open")) extendPanel.hidePopover();
+  opt.text=editStory.value;
+  editStory.focus();
+  updateContinuation();
+}
+continuationForm.addEventListener("click",e=>{
+  const b=e.target.closest("[data-option]");
+  if(!b || b.getAttribute("aria-pressed")==="true") return;
+  b.parentElement.value=b.dataset.option;
+  b.parentElement.dispatchEvent(new Event("change",{bubbles:true}));
+});
+continuationForm.addEventListener("change",e=>{
+  const s=continuationSettings(),o=s.opt,t=e.target;
+  if(t.id==="editEngine"){
+    if(s.whole || s.direction==="replace"){
+      if(t.value==="fl2va"){
+        o.savedKeep=o.keep;
+        if(o.keep) o.native=nearestStop(s.removed+Number(s.start>0)+Number(s.end<s.frames),5);
+        o.keep=false;
+      } else o.keep=o.savedKeep??true;
+    }
+    o.engine=t.value;
+    if(s.edge) continuationInfo.overlaps[s.direction]=Math.min(s.overlap,continuationSettings().maxOverlap);
+    delete continuationInfo.spans[s.direction];
+  } else if(t.id==="autoAnchor") o[s.whole?"wholeAnchor":"auto"]=t.checked;
+  else if(t.id==="editSound") o.sound=t.value;
+  else if(t.id==="extendSide") o.side=t.value;
+  else if(t.id==="keepLength") {
+    if(!t.checked && s.renderFrames) o.native=s.renderFrames;
+    o.keep=t.checked;
+    openExtendPanel("duration");
+  } else return;
+  stopFramePlayback();
+  updateContinuation();
+});
+continuationForm.addEventListener("click",e=>{
+  const b=e.target.closest("button");
+  if(!b) return;
+  const d=b.dataset;
+  if(d.do==="assets"){stopFramePlayback();openDrawer("assets")}
+  if(d.do==="editMention" && !asset(d.id)){changeEditReference(continuationSettings().opt,d.id);updateContinuation()}
+});
+editStory.addEventListener("input",e=>{
+  if(e.data==="@" && !continuationSettings().hard){stopFramePlayback();openDrawer("assets")}
+});
+async function uploadEdit(files) {
+  const info=continuationInfo,{opt,hard}=continuationSettings();
+  if(!files.length || hard || info.busy) return;
+  info.busy=true;
+  updateContinuation();
+  let error;
+  try {
+    const old=replacing;
+    for(const a of await upload(Array.from(files),false)){
+      if(old) changeEditReference(opt,old,a.id);
+      else addReference(opt,a.id);
+    }
+    if(old && editingAssets()) closeDrawer();
+  } catch(e){error=e.message}
+  finally {info.busy=false}
+  if(info!==continuationInfo || !continuationDialog.open) return;
+  if(extendPanel.matches(":popover-open")) extendPanel.hidePopover();
+  updateContinuation();
+  if(editingAssets()) drawDrawer();
+  if(error){$("#continuationError").hidden=false;$("#continuationError").textContent=error}
+}
+continuationDialog.addEventListener("close",()=>$("#autoRefs").replaceChildren());
+
+function legacyDurationChanged(p) {
+  if (p.edit_version) return false;
+  if (p.reference_frames > 1) return true;
+  const removed = p.split_frame ? (p.resume_frame ?? p.split_frame) - p.split_frame : (p.overlap_frames || 0);
+  const anchors = p.split_frame ? 2 : Number(p.reference_frames === 1);
+  return p.source_frames - removed + p.frames - anchors !== p.total_frames;
+}
+
+const timelineDrafts=new Map();
+async function openContinuation(t, prior = null) {
+  const source = prior?.source || t.result.name;
+  const info = await api("continuation/" + encodeURIComponent(source));
+  if (!info.video_edit) throw Error("请重启工作台以启用视频编辑");
+  const config = structuredClone(cfg);
+  const key = prior?.engine || "fl2va";
+  for (const k of ["fl2va","ref2va"]) {
+    const choices = sampling(k,info.installed);
+    if (choices.includes("turbo4")) config.speed[k]="turbo4";
+    else if (!choices.includes(config.speed[k])) config.speed[k]=choices[0];
+  }
+  const direction = prior?.direction || "whole";
+  if (prior) {
+    if (prior.family) config.family[key] = prior.family;
+    if (sampling(key, info.installed).includes(prior.lora)) config.speed[key] = prior.lora;
+    config.fidelity = prior.fidelity || "fast";
+  }
+  const insertAt = Math.max(1, Math.min(info.frames - 1,
+    (prior?.direction==="middle" ? prior.start ?? prior.split_frame : null) ?? Math.floor(player.currentTime * info.fps) + 1));
+  const replacing = direction === "middle" && prior.resume_frame > prior.split_frame;
+  const cursor=Math.min(info.frames-1,Math.max(0,Math.floor(player.currentTime*info.fps)));
+  const initial = info.render_stops.includes(73) ? 73 : info.render_stops[0];
+  const lengths = {before:initial,middle:initial,after:initial,replace:initial};
+  const selected = replacing || direction==="whole" ? "replace" : direction;
+  // Reopen the same cuts when reusing settings, or map them onto the new movie.
+  const draft=prior?null:timelineDrafts.get(source) ?? storage("edit."+source,null) ?? storage("editResult."+t.id,null);
+  const saved=prior?.cuts ?? (!prior ? draft?.cuts ?? info.output_cuts ?? t.params?.output_cuts : null);
+  let cuts=saved?.length ? [...saved] : [0,info.frames];
+  if(prior && selected==="replace" && !prior.parts){
+    cuts=[...new Set([...cuts,prior.start??prior.split_frame??0,prior.end??prior.resume_frame??info.frames])].sort((a,b)=>a-b);
+  }
+  if(cuts.length===2 && info.frames>info.max_render_frames && !(prior?.engine==="fl2va" && selected==="replace")){
+    const count=Math.ceil(info.frames/345);
+    cuts=Array.from({length:count+1},(_,i)=>Math.floor(i*info.frames/count));
+  }
+  const focus=prior && selected==="replace" ? prior.start??prior.split_frame??0 : draft?.cursor??cursor;
+  if (prior && info.render_stops.includes(prior.frames)) lengths[selected] = prior.frames;
+  const defaultOverlap = Math.min(24, info.frames - 1, initial - 2);
+  const overlaps = {before: defaultOverlap, after: defaultOverlap};
+  if (prior && !prior.edit_version && direction !== "middle") {
+    overlaps[direction] = Math.min(prior.overlap_frames ?? 0, info.frames - 1, lengths[direction] - 2);
+  }
+  const editOptions = {};
+  for (const d of Object.keys(lengths)) {
+    const edit = d==="whole" || d==="replace";
+    editOptions[d]={engine:edit?"ref2va":"fl2va",keep:edit,auto:true,wholeAnchor:false,side:"after",
+      sound:edit?"preserve":"generate",refs:[],bindings:{}};
+  }
+  const blankClip=structuredClone(editOptions.replace);
+  if (prior) {
+    Object.assign(editOptions[selected],{engine:key,keep:!!prior.keep_length,auto:prior.auto_anchor!==false,wholeAnchor:prior.direction==="whole" && !!prior.anchors?.length,
+      sound:prior.sound || (info.audio?"generate":"mute"),side:prior.extend_side||"after",
+      refs:[...(prior.refs||[])],bindings:{...prior.bindings}});
+    if (prior.edit_version && ["before","after"].includes(selected)) overlaps[selected]=prior.end-prior.start;
+  }
+  continuationInfo = { ...info, source, config, direction: selected, options:editOptions, cursor:focus,cuts,selected:clipAt(cuts,focus),undo:[],
+    overlaps, spans: {}, drafts: {}, seed: prior?.seed >= 0 ? prior.seed : "",
+    insertAt,lengths };
+  const active=continuationInfo.selected;
+  continuationInfo.clips=cuts.slice(1).map((_,i)=>draft?.clips?.[i] ?? structuredClone(blankClip));
+  if(prior && selected==="replace"){
+    continuationInfo.clips[active]={...editOptions.replace,text:prior.original_prompt||"",native:lengths.replace};
+  } else if(!draft && !prior && t.params?.edit_version && !t.params.parts){
+    const p=t.params, i=clipAt(cuts,p.start);
+    Object.assign(continuationInfo.clips[i],{text:p.original_prompt||"",refs:[...(p.refs||[])],bindings:{...p.bindings}});
+  }
+  continuationInfo.options.replace=blankClip;
+  $("#continuationPrompt").value = prior?.original_prompt || "";
+  activateClip(continuationInfo);
+  $('#continuation [data-direction=middle]').disabled = info.frames < 2;
+  $("#framePlay").disabled = info.frames < 2;
+  $("#extendSize").title = `画幅锁定为原片尺寸 ${info.width} × ${info.height}`;
+  $("#sourceInfo").textContent = `原片 ${info.width} × ${info.height} · ${info.fps} fps · ${continuationSeconds(info.frames)} 秒`;
+  player.pause();
+  if (!continuationDialog.open) continuationDialog.showModal();
+  loadPreviews(source);
+  updateContinuation();
+  continuationDialog.scrollTop = 0;
+  if (prior && legacyDurationChanged(prior)) {
+    openExtendPanel("duration");
+    $("#durationBreakdown").insertAdjacentHTML("beforebegin",
+      "<p>旧作品的拼接方式已更新，请重新确认重叠范围、模型和成片时长。</p>");
+  }
+}
+continuationForm.addEventListener("click", event => {
+  const b = event.target.closest("button");
+  if (!b) return;
+  const d = b.dataset, info = continuationInfo;
+  if (d.direction && d.direction !== info.direction) {
+    stopFramePlayback();
+    const story = $("#continuationPrompt");
+    info.drafts[info.direction] = story.value;
+    info.direction = d.direction;
+    story.value = info.drafts[d.direction] || "";
+    activateClip(info);
+    updateContinuation();
+  } else if (d.panel) {
+    event.preventDefault();
+    if (extendPanel.matches(":popover-open") && extendPanel.dataset.panel === d.panel) extendPanel.hidePopover();
+    else openExtendPanel(d.panel);
+  } else if (b.hasAttribute("data-dismiss")) extendPanel.hidePopover();
+  else if (d.set) {
+    selectModel(continuationSettings().model, d.set, d.v);
+    syncQualityChoices(extendPanel, continuationSettings().model);
+    updateContinuation();
+  } else if (d.durationStep) selectRenderStop(+$("#extendDuration").value + Number(d.durationStep));
+  else if (d.seconds) selectRenderStop(info.render_stops.indexOf(+d.seconds));
+});
+continuationForm.addEventListener("input", ({target}) => {
+  if(target===editStory) continuationSettings().opt.text=target.value;
+  if(target===editStory && !continuationSettings().hard){
+    const {opt}=continuationSettings();
+    for(const tag of target.value.match(/@(?:图|视频|音频)\d+/g)||[]){
+      const a=assets.find(x=>x.tag===tag && opt.refs.includes(x.id));
+      if(a && !opt.bindings[tag]) opt.bindings[tag]=a.id;
+    }
+  }
+  if (target === timeline) {
+    stopFramePlayback();
+    seekFrame(+timeline.value);
+  } else if (target.id === "extendDuration") selectRenderStop(+target.value);
+  else if (target.id === "extendSeed") continuationInfo.seed = target.value;
+});
+continuationDialog.addEventListener("keydown", e => {
+  if (e.isComposing) return;
+  if(continuationInfo.direction==="replace" && !e.target.matches("input,textarea,select") && !extendPanel.matches(":popover-open")){
+    if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="z"){e.preventDefault();$("#undoCut").click();return}
+    if(!e.ctrlKey && !e.metaKey && e.key.toLowerCase()==="s"){e.preventDefault();splitClip();return}
+  }
+  if (e.key === "Enter" && e.target.matches("#extendPanel input")) {
+    e.preventDefault();
+    if (e.target.reportValidity()) extendPanel.hidePopover();
+  }
+  if (e.target.matches("input,textarea,select") || extendPanel.matches(":popover-open")) return;
+  if (["ArrowLeft","ArrowRight"].includes(e.key)) {
+    e.preventDefault();
+    moveFrame(e.key === "ArrowLeft" ? -1 : 1);
+  }
+});
+$("#continuationClose").onclick = () => continuationDialog.close();
+continuationDialog.addEventListener("close", () => {
+  stopFramePlayback();
+  hidePeek();
+  const {source,cuts,cursor,clips}=continuationInfo;
+  const draft=structuredClone({cuts,cursor,clips});
+  timelineDrafts.set(source,draft);
+  try{save("edit."+source,draft)}catch{toast("浏览器存储已满，选段仅在当前页面保留")}
+  if (extendPanel.matches(":popover-open")) extendPanel.hidePopover();
+  extendPanel.replaceChildren();
+});
+continuationForm.onsubmit = async event => {
+  event.preventDefault();
+  const info = continuationInfo;
+  if (info.submitting || info.busy) return;
+  stopFramePlayback();
+  const {direction, renderFrames, model} = continuationSettings();
+  const error = $("#continuationError");
+  try {
+    if (!model.family || info.installed.missing.length) throw Error("请检查已安装模型");
+    if (!info.render_stops.includes(renderFrames)) throw Error("请选择有效的原生生成档位");
+    const seed = info.seed === "" ? -1 : Number(info.seed);
+    if (info.seed !== "" && (!Number.isInteger(seed) || seed < 0 || seed > 2147483647))
+      throw Error("随机种子请留空或填写 0 到 2147483647 之间的整数");
+    info.submitting = true;
+    updateContinuation();
+    const {opt,start,end,hard,whole}=continuationSettings();
+    const snapshot=structuredClone(info.clips);
+    const sourceCuts=[...info.cuts];
+    const {task}=await api("video-edit", {
+      source:info.source,direction:whole?"whole":direction,start,end,cuts:info.cuts,frames:renderFrames,engine:opt.engine,keep_length:opt.keep,
+      auto_anchor:whole?opt.wholeAnchor:opt.auto,extend_side:opt.side,sound:opt.sound,refs:hard?[]:opt.refs,bindings:hard?{}:opt.bindings,
+      prompt:$("#continuationPrompt").value.trim(),seed,
+      family: model.family, lora: model.speed, fidelity: model.family === "nvfp4" ? model.fidelity : "fast",
+    });
+    const p=task.params,cuts=p.output_cuts,delta=p.total_frames-p.source_frames;
+    const clips=cuts.slice(0,-1).map(lo=>{
+      if(lo===start && direction!=="replace") return {...info.options.replace,text:p.original_prompt,refs:p.refs,bindings:p.bindings};
+      return snapshot[clipAt(sourceCuts,lo>=start+p.added?lo-delta:lo)];
+    });
+    try{save("editResult."+task.id,{cuts,clips,cursor:start})}catch{toast("浏览器存储已满，无法保留其他选段草稿")}
+  } catch (e) {
+    if (info === continuationInfo) {
+      error.textContent = e.message;
+      error.hidden = false;
+      continuationForm.querySelector('[type=submit]').disabled = false;
+    }
+    return;
+  } finally {
+    info.submitting = false;
+  }
+  if (info === continuationInfo && continuationDialog.open) {
+    continuationDialog.close();
+    closeViewer();
+  }
+  toast("已加入队列");
+  await refresh();
+};
+
 function detailRows(obj) {
   return (
     "<dl>" +
@@ -1107,7 +2261,6 @@ function show(t) {
     selected = ids(p);
   hidePeek();
   if (!viewer.open) viewer.showModal();
-  $("#videoTitle").textContent = title(p);
   $("#download").href = t.result.url;
   $("#details").innerHTML =
     `<h2>生成信息</h2><div class="between"><h3>提示词</h3>${ib("copyPrompt", "copy", "复制提示词")}</div><pre>${promptMarkup(raw(p), true)}</pre>` +
@@ -1133,11 +2286,28 @@ function show(t) {
     detailRows({
       模式: modes[p.mode],
       分辨率: p.size?.join(" × "),
-      时长: (p.frames / 24).toFixed(2) + " 秒",
+      时长: ((p.total_frames || p.frames) / 24).toFixed(2) + " 秒",
+      ...(p.edit_version ? {
+        原片:p.source, 操作:editLabels[p.direction], 方式:p.engine==="ref2va"?"全能参考":"首尾帧",
+        原片范围:p.start===p.end?"第 "+p.start+" 帧后":"第 "+(p.start+1)+"–"+p.end+" 帧",
+        衔接参考:p.parts && p.auto_anchor ? "上一段生成画面" : p.anchors.map(([,i])=>"第 "+(i+1)+" 帧").join("、") || "无",
+        生成与接入:p.parts ? p.parts.length+" 段 · 等长合并" : p.frames+" 帧 → "+p.added+" 帧",
+      } : p.mode === "continuation" ? {
+        原片: p.source,
+        方向: { after: "片尾续拍", before: "片头补拍", middle: p.resume_frame > p.split_frame ? "局部替换" : "中间插入" }[p.direction],
+        ...(p.resume_frame > p.split_frame ? {
+          衔接帧: `第 ${p.split_frame} 帧 → 第 ${p.resume_frame + 1} 帧`,
+          替换范围: `第 ${p.split_frame + 1} 至 ${p.resume_frame} 帧`,
+          新片段: `${p.total_frames - p.source_frames + p.resume_frame - p.split_frame} 帧`,
+        } : p.split_frame ? { 插入位置: (p.split_frame / 24).toFixed(2) + " 秒" } : p.overlap_frames != null ? { 重叠替换: p.overlap_frames + " 帧", 新增: (p.frames - 1 - p.overlap_frames) + " 帧" } : { 参考帧数: p.reference_frames }),
+      } : {}),
       采样方案: speeds[p.lora] || p.lora,
+      ...(p.lora?.startsWith("pika_") && p.engine_options?.sampler
+        ? {采样器: String(p.engine_options.sampler).toUpperCase()} : {}),
       精度: precisionLabel(p.family||"nvfp4",p.fidelity),
-      声音: p.audio === "none" ? "无声" : "自动生成",
-      生成耗时: t.elapsed + " 秒",
+      声音: p.edit_version ? ({preserve:"保留原声",generate:"生成声音",mute:"整片静音"})[p.sound] : p.audio === "none" ? "无声" : "自动生成",
+      生成耗时: sec(t.elapsed),
+      ...(t.forecast ? { 开始时预估: sec(t.forecast.mid) } : {}),
       提交时间: date(t.created),
       ...(p.vram_check
         ? {
@@ -1146,6 +2316,17 @@ function show(t) {
           }
         : {}),
     }) +
+    (t.stage_times?.step ? "<details><summary>分阶段耗时</summary>" +
+      detailRows(Object.fromEntries(Object.entries(phaseNames).map(([k,name]) => {
+        const actual = k === "done" ? Math.max(0, t.elapsed - ["startup","loading","encode","step","decode"].reduce((sum,key) => sum + (t.stage_times[key] || 0), 0)) : t.stage_times[k];
+        return [name, (actual == null ? "未记录" : phaseTime(actual)) +
+          (t.forecast?.phases ? " · 预计 " + phaseTime(t.forecast.phases[k]) : "")];
+      }))) + "</details>" : "") +
+    (t.step_times?.length ? "<details><summary>采样耗时</summary>" +
+      detailRows(Object.fromEntries(t.step_times.map(({index, through, seconds}) => [
+        "第 " + index + (through > index ? "–" + through : "") + " 步",
+        seconds < 60 ? seconds + " 秒" : sec(seconds)
+      ]))) + "</details>" : "") +
     `<div class="between">随机种子 ${btn("copySeed", p.seed < 0 ? "旧记录未保存" : esc(p.seed) + " " + icon("copy"), "复制种子")}</div><details><summary>高级参数</summary>${Object.keys(opts).length ? detailRows(Object.fromEntries(Object.entries(opts).map(([k, v]) => [k, v.join(" · ")]))) : "旧作品未记录完整引擎参数"}</details>`;
   $(".viewerLayout").scrollTop = 0;
   $("#details").scrollTop = 0;
@@ -1167,6 +2348,7 @@ function show(t) {
     });
   reveal($("#details"), 6);
   reveal(player, 0);
+  resetCompare(p);
   player.poster = cover(t);
   player.src = t.result.url;
   player.loop = prefs.loop;
@@ -1183,15 +2365,147 @@ function move(n) {
     i = list.findIndex((t) => t.id === current?.id);
   if (list[i + n]) show(list[i + n]);
 }
+const seek = $("#seek"), timeLabel = $("#clock");
+let progressFrame = 0, scrubbing = false;
+const compare=$("#compareMode"), original=$("#originalVideo"), comparison=$("#compareStage"), wipe=$("#wipe");
+function resetCompare(p) {
+  compare.hidden=!p?.source;
+  compare.value="";
+  for(const b of compare.children)b.setAttribute("aria-pressed","false");
+  comparison.dataset.view="";
+  original.pause();
+  original.hidden=wipe.hidden=true;
+  original.removeAttribute("src");
+  original.load();
+}
+compare.onclick=e=>{
+  const b=e.target.closest("[data-option]");
+  if(!b)return;
+  compare.value=compare.value===b.dataset.option?"":b.dataset.option;
+  for(const item of compare.children)item.setAttribute("aria-pressed",String(item.dataset.option===compare.value));
+  comparison.dataset.view=compare.value;
+  original.hidden=!compare.value;
+  wipe.hidden=compare.value!=="wipe";
+  if(!compare.value) return original.pause();
+  if(!original.hasAttribute("src")) original.src="/files/output/"+encodeURIComponent(current.params.source);
+  syncCompare();
+};
+original.onerror=()=>{
+  if(!original.hasAttribute("src")) return;
+  resetCompare();
+  toast("原片无法读取，已退出对比");
+};
+wipe.oninput=()=>comparison.style.setProperty("--wipe",wipe.value+"%");
+function syncCompare() {
+  if(!compare.value || !original.readyState || !current) return;
+  const p=current.params;
+  const n=p.source_frames, delta=p.total_frames-n;
+  const start=p.start ?? p.split_frame ?? (p.direction==="before"?0:n-(p.overlap_frames||0));
+  const end=p.end ?? p.resume_frame ?? (p.direction==="before"?(p.overlap_frames||0):p.direction==="after"?n:start);
+  const head=p.direction==="before" || (p.direction==="whole" && p.extend_side==="before" && delta>0);
+  const f=player.currentTime*24;
+  const inEdit=f>=start && f<end+delta;
+  const mapped=f<start?f:f>=end+delta?f-delta:Math.max(start,Math.min(Math.max(start,end-1),head?f-delta:f));
+  const time=Math.min(n-1,mapped)/24;
+  const hold=player.paused || player.seeking || (inEdit && (start===end || (head ? f-delta<start : f>=end)));
+  if(original.playbackRate!==player.playbackRate) original.playbackRate=player.playbackRate;
+  if(Math.abs(original.currentTime-time)>(hold ? .001 : .055)) original.currentTime=time;
+  if(hold) original.pause();
+  else if(original.paused) original.play().catch(()=>{});
+}
+original.onloadeddata=syncCompare;
+original.onclick=()=>togglePlay();
+for(const event of ["pause","seeked","ratechange","play","ended"]) player.addEventListener(event,syncCompare);
+function paintProgress() {
+  syncCompare();
+  const duration = Number.isFinite(player.duration) ? player.duration : 0;
+  const time = scrubbing ? duration * Number(seek.value) : player.currentTime;
+  if (!scrubbing) seek.value = duration ? time / duration : 0;
+  paintRange(seek);
+  const label = clock(time) + " / " + clock(duration);
+  if (timeLabel.textContent !== label) timeLabel.textContent = label;
+}
+function animateProgress() {
+  paintProgress();
+  progressFrame = !player.paused && !player.ended && !document.hidden
+    ? requestAnimationFrame(animateProgress) : 0;
+}
+function restartProgress() {
+  cancelAnimationFrame(progressFrame);
+  animateProgress();
+}
+for (const event of ["playing", "pause", "ended", "emptied"])
+  player.addEventListener(event, restartProgress);
+document.addEventListener("visibilitychange", restartProgress);
+for (const event of ["loadedmetadata", "durationchange", "seeked", "timeupdate"])
+  player.addEventListener(event, () => { if (!progressFrame) paintProgress(); });
+seek.onpointerdown = e => {
+  if (!e.isPrimary || e.button !== 0) return;
+  scrubbing = true;
+  seek.setPointerCapture(e.pointerId);
+};
+seek.onlostpointercapture = () => { scrubbing = false; paintProgress(); };
+seek.oninput = () => {
+  if (Number.isFinite(player.duration)) player.currentTime = player.duration * Number(seek.value);
+  paintProgress();
+};
+
+// The viewer and the original-clip preview share listening preferences only.
+const viewerSound = $(".transport .playbackSound");
+const previewSound = viewerSound.cloneNode(true);
+previewSound.querySelector("input").id = "previewVolume";
+const previewMute = previewSound.querySelector("button");
+delete previewMute.dataset.do;
+previewMute.onclick = toggleMute;
+$("#sourceInfo").before(previewSound);
+function syncSound() {
+  const silent = player.muted || player.volume === 0;
+  const level = silent ? 0 : player.volume;
+  const percent = Math.round(level * 100) + "%";
+  frameVideos[0].volume = player.volume;
+  frameVideos[0].muted = silent;
+  for (const group of [viewerSound, previewSound]) {
+    const button = group.querySelector("button"), slider = group.querySelector("input");
+    const label = silent ? "取消静音" : "静音";
+    if (button.getAttribute("aria-pressed") !== String(silent)) {
+      button.innerHTML = icon(silent ? "volume-x" : "volume-2");
+      button.setAttribute("aria-pressed", String(silent));
+      button.setAttribute("aria-label", label);
+      button.title = label;
+    }
+    slider.value = level;
+    slider.setAttribute("aria-valuetext", percent);
+    slider.title = "播放音量 " + percent;
+    group.querySelector("output").textContent = percent;
+    paintRange(slider);
+  }
+}
+function toggleMute() {
+  const silent = player.muted || !player.volume;
+  if (!player.volume) player.volume = prefs.volume || 1;
+  player.muted = !silent;
+  syncSound();
+}
+for (const group of [viewerSound, previewSound]) {
+  group.querySelector("input").oninput = e => {
+    player.volume = Number(e.target.value);
+    player.muted = !player.volume;
+    syncSound();
+  };
+}
+player.volume = prefs.volume > 0 && prefs.volume <= 1 ? prefs.volume : 1;
+player.muted = !!prefs.muted;
+player.addEventListener("volumechange", () => {
+  if (player.volume) prefs.volume = player.volume;
+  prefs.muted = player.muted || !player.volume;
+  save("prefs", prefs);
+  syncSound();
+});
+syncSound();
+
 function syncPlayer() {
-  const d = player.duration || 0;
-  $("#seek").value = d ? player.currentTime / d : 0;
-  $("#clock").textContent = clock(player.currentTime) + " / " + clock(d);
-  paintRange($("#seek"));
+  paintProgress();
   $("[data-do=play]").innerHTML = icon(player.paused ? "play" : "pause");
-  $("[data-do=mute]").innerHTML = icon(
-    player.muted || !player.volume ? "volume-x" : "volume-2",
-  );
   $("[data-do=loop]").innerHTML =
     icon("repeat") + "<span>循环" + (prefs.loop ? "开" : "关") + "</span>";
   $("[data-do=loop]").classList.toggle("on", prefs.loop);
@@ -1200,25 +2514,10 @@ function syncPlayer() {
     favorites.has(current?.id),
   );
 }
-for (const event of [
-  "play",
-  "pause",
-  "timeupdate",
-  "loadedmetadata",
-  "volumechange",
-  "ended",
-])
+for (const event of ["play", "pause", "ended"])
   player.addEventListener(event, syncPlayer);
 player.onerror = () => {
   if (player.hasAttribute("src")) toast("视频加载失败，请检查文件是否存在");
-};
-$("#seek").oninput = (e) => {
-  if (player.duration) player.currentTime = player.duration * e.target.value;
-};
-
-$("#volume").oninput = (e) => {
-  player.volume = +e.target.value;
-  player.muted = false;
 };
 function togglePlay() {
   if (player.paused) return player.play();
@@ -1361,6 +2660,7 @@ async function action(a, el) {
       removeReference(el.dataset.id);
       break;
     case "clearRefs":
+      if(editingAssets()){const {opt}=continuationSettings();for(const id of [...opt.refs])changeEditReference(opt,id);updateContinuation();drawDrawer();break}
       for (const id of [...refs]) removeReference(id);
       drawDrawer();
       break;
@@ -1436,7 +2736,7 @@ async function action(a, el) {
     case "expand":
       expanded = !expanded;
       prompt.classList.toggle("large", expanded);
-      prompt.focus();
+      restoreRange();
       break;
     case "dismiss":
       popup();
@@ -1445,7 +2745,8 @@ async function action(a, el) {
       cfg = structuredClone(defaults);
       resolveSize();
       schedule = "now";
-      popup("settings");
+      controls();
+      popup("settings", true);
       break;
 
     case "random":
@@ -1455,6 +2756,7 @@ async function action(a, el) {
     case "clear":
       prompt.value = "";
       popup();
+      restoreRange();
       break;
     case "generate":
       return submit();
@@ -1475,10 +2777,22 @@ async function action(a, el) {
       show(t);
       break;
     case "reuse":
-      reuse(t);
-      break;
+      return reuse(t);
+    case "extendVideo":
+      return openContinuation(t);
     case "again": {
       const p = t.params;
+      if (p.mode === "continuation") {
+        if (p.parts || legacyDurationChanged(p)) return openContinuation(t, { ...p, seed: -1 });
+        await api(p.edit_version?"video-edit":"continuation", {
+          ...p,seed:-1,prompt:p.original_prompt,
+          auto_anchor:p.direction==="whole"?!!p.anchors?.length:p.auto_anchor,
+        });
+        closeViewer();
+        toast("已使用新种子加入队列");
+        await refresh();
+        break;
+      }
       if (ids(p).some((id) => !asset(id))) throw Error("原素材已缺失");
       await api("submit", {
         ...p,
@@ -1508,13 +2822,14 @@ async function action(a, el) {
     case "back":
     case "forward": {
       player.pause();
+      const frameCount = t.params.total_frames || t.params.frames;
       const i = Math.min(
-        t.params.frames - 1,
+        frameCount - 1,
         Math.floor(player.currentTime * 24 + 0.001),
       );
       player.currentTime =
         (Math.min(
-          t.params.frames - 1,
+          frameCount - 1,
           Math.max(0, i + (a === "back" ? -1 : 1)),
         ) +
           0.1) /
@@ -1528,8 +2843,7 @@ async function action(a, el) {
     case "full":
       return full();
     case "mute":
-      player.muted = !player.muted;
-      break;
+      return toggleMute();
     case "loop":
       player.loop = prefs.loop = !prefs.loop;
       save("prefs", prefs);
@@ -1550,7 +2864,7 @@ async function action(a, el) {
 }
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("button,[data-open]");
-  if (e.target.closest("#listMenu,#planner,#refPeek,#refLightbox")) return;
+  if (e.target.closest("#listMenu,#planner,#refPeek,#refLightbox,#continuation")) return;
   if (e.target.closest("#ask") && !el?.dataset.list) return;
   if (!e.target.closest("#popup,.controls,#ask") && pop) popup();
   if (!el) return;
@@ -1588,7 +2902,8 @@ document.addEventListener("change", async (e) => {
     case "files": {
       const files = [...e.target.files];
       e.target.value = "";
-      await upload(files);
+      if(editingAssets()) await uploadEdit(files);
+      else await upload(files);
       break;
     }
 
@@ -1645,11 +2960,13 @@ document.onkeydown = (e) => {
     $("#ask").open ||
     listAnchor ||
     $("#capture").open ||
+    continuationDialog.open ||
     drawer
   )
     return;
   if (viewer.open) {
-    if (e.target.matches("input") && e.key !== "Escape") return;
+    if (e.target.matches("input,select") && e.key !== "Escape" &&
+        !(e.target.type === "range" && e.key.toLowerCase() === "m")) return;
     const a =
       {
         " ": "play",
@@ -1700,7 +3017,7 @@ $("#drawer").onclick = (e) => {
     closeDrawer();
 };
 
-const canImport = () => !viewer.open && (!drawer || drawer === "assets");
+const canImport = () => continuationDialog.open ? !continuationSettings().hard : !viewer.open && (!drawer || drawer === "assets");
 function clearDrag() {
   document.body.classList.remove("dragging");
   all(".dropTarget").forEach((x) => x.classList.remove("dropTarget"));
@@ -1714,6 +3031,7 @@ document.ondragover = (e) => {
     return;
   }
   e.dataTransfer.dropEffect = "copy";
+  unfoldComposer();
   if (pop) popup();
   document.body.classList.add("dragging");
   const tile = e.target.closest(".tile[data-do=first],.tile[data-do=last]");
@@ -1741,15 +3059,100 @@ document.ondrop = (e) => {
   const target =
     e.target.closest(".tile[data-do=first],.tile[data-do=last]")?.dataset.do ||
     slot;
-  upload([...e.dataTransfer.files], true, target);
+  if(continuationDialog.open) uploadEdit(e.dataTransfer.files);
+  else upload([...e.dataTransfer.files], true, target);
 };
 document.onpaste = (e) => {
   if (!canImport()) return;
   const files = [...e.clipboardData.files];
   if (!files.length) return; // Preserve normal text editing.
   e.preventDefault();
-  upload(files);
+  if(continuationDialog.open) uploadEdit(files);
+  else upload(files);
 };
+const galleryScroll = $("#galleryScroll"),
+  dock = $("#dock"),
+  composer = $("#composer"),
+  openComposer = $("#openComposer");
+let scrollOrigin = galleryScroll.scrollTop,
+  previousTop = scrollOrigin,
+  lastBrowse = -Infinity,
+  lastMovement = -Infinity,
+  holdOpenUntil = 0,
+  foldTimer;
+function resetBrowsing() {
+  clearTimeout(foldTimer);
+  foldTimer = undefined;
+  scrollOrigin = galleryScroll.scrollTop;
+  previousTop = scrollOrigin;
+  lastMovement = -Infinity;
+}
+// Count net travel within one browsing gesture. Small corrections cancel out.
+function farEnough() {
+  const threshold = Math.max(150, Math.min(280, galleryScroll.clientHeight * .22));
+  return Math.abs(galleryScroll.scrollTop - scrollOrigin) >= threshold;
+}
+function editingComposer() {
+  return composing || uploading || pop || composer.contains(listAnchor) ||
+    document.body.classList.contains("dragging");
+}
+for (const event of ["pointerdown", "input", "keydown"])
+  dock.addEventListener(event, resetBrowsing, true);
+// Layout changes and the automatic return to the newest work also fire scroll.
+function markBrowsing() {
+  lastBrowse = performance.now();
+}
+galleryScroll.addEventListener("wheel", markBrowsing, { passive: true });
+galleryScroll.addEventListener("touchmove", markBrowsing, { passive: true });
+galleryScroll.addEventListener("pointerdown", markBrowsing);
+galleryScroll.addEventListener("pointermove", (e) => {
+  if (e.buttons) markBrowsing();
+});
+galleryScroll.addEventListener("keydown", (e) => {
+  if (["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(e.key))
+    markBrowsing();
+});
+function unfoldComposer() {
+  if (!composer.inert) return;
+  resetBrowsing();
+  holdOpenUntil = performance.now() + 1200;
+  dock.classList.remove("folded");
+  composer.inert = false;
+  openComposer.inert = true;
+  openComposer.setAttribute("aria-expanded", "true");
+}
+openComposer.onclick = restoreRange;
+galleryScroll.addEventListener("scroll", () => {
+  if (composer.inert) return;
+  const now = performance.now();
+  if (now < holdOpenUntil || now - lastBrowse > 500 || editingComposer()) {
+    resetBrowsing();
+    return;
+  }
+  if (now - lastMovement > 750) scrollOrigin = previousTop;
+  lastMovement = now;
+  previousTop = galleryScroll.scrollTop;
+  if (!farEnough()) {
+    clearTimeout(foldTimer);
+    foldTimer = undefined;
+    return;
+  }
+  // Allow a quick reversal or a return to editing, even during momentum scroll.
+  foldTimer ??= setTimeout(foldComposer, 240);
+});
+function foldComposer() {
+  foldTimer = undefined;
+  if (!farEnough() || editingComposer()) return;
+  if (composer.contains(document.activeElement)) {
+    rememberRange();
+    document.activeElement.blur();
+  }
+  hidePeek();
+  composer.inert = true;
+  openComposer.inert = false;
+  openComposer.setAttribute("aria-expanded", "false");
+  dock.classList.add("folded");
+}
 // Keep wheel scrolling over the floating bar connected to the gallery.
 // Long prompts, open settings and horizontal reference strips scroll locally.
 $("#dock").addEventListener(
@@ -1770,7 +3173,10 @@ $("#dock").addEventListener(
       e.deltaY * (e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? innerHeight : 1);
     if (strip && strip.scrollWidth > strip.clientWidth)
       strip.scrollLeft += delta;
-    else $("#galleryScroll").scrollTop += delta;
+    else {
+      markBrowsing();
+      galleryScroll.scrollTop += delta;
+    }
     e.preventDefault();
   },
   { passive: false },
@@ -2003,6 +3409,7 @@ async function refresh() {
           if (el) el.innerHTML = status(t);
         }
     }
+    if (changed) refreshAt = 0;
     gallery();
     refreshCount++;
   } catch (e) {
@@ -2027,8 +3434,9 @@ async function init() {
   staticLists();
   all("input[type=range]").forEach(paintRange);
   presets = await api("presets");
+  await loadModelInventory(presets);
   assets = presets.assets;
-  if(presets.installed?.gpu.mb && presets.installed.gpu.mb<15000){defaults.tier=0;if(!storage("config",null))cfg.tier=0}
+  if(presets.installed?.gpu?.mb && presets.installed.gpu.mb<15000){defaults.tier=0;if(!storage("config",null))cfg.tier=0}
   const saved = JSON.parse(sessionStorage.getItem("tela.draft") || "null");
   if (saved) {
     refs = saved.refs.filter(asset);
@@ -2143,6 +3551,52 @@ function openList(el, key, items, value) {
   listMenu.scrollTop =
     selected.offsetTop - listMenu.clientHeight / 2 + selected.offsetHeight / 2;
 }
+function changeColumns(count) {
+  const grid = $("#grid");
+  const viewport = galleryScroll.getBoundingClientRect();
+  const visible = (r) => r.bottom > viewport.top && r.top < viewport.bottom;
+  const cards = [...grid.querySelectorAll(".card")];
+  // Capture the current frame so another choice can interrupt a running reflow.
+  const before = cards.map((card) => card.getBoundingClientRect());
+  const anchor = before.findIndex(visible);
+  for (const card of cards)
+    for (const animation of card.getAnimations())
+      if (animation.id === "columns") animation.cancel();
+
+  preferredColumns = count;
+  save("columns", count);
+  const scrolled = galleryScroll.scrollTop > 0;
+  columns();
+  if (scrolled && anchor >= 0) {
+    const old = before[anchor];
+    const next = cards[anchor].getBoundingClientRect();
+    const offset = old.top - viewport.top;
+    // Keep the same part of a partially visible card in view as it resizes.
+    const target = offset < 0 ? offset * next.height / old.height : offset;
+    galleryScroll.scrollTop += next.top - viewport.top - target;
+  }
+  lastBrowse = -Infinity;
+  resetBrowsing();
+  if (reducedMotion()) return;
+
+  const after = cards.map((card) => card.getBoundingClientRect());
+  cards.forEach((card, i) => {
+    const from = before[i], to = after[i];
+    if ((!visible(from) && !visible(to)) || !to.width || !to.height) return;
+    const dx = from.left - to.left, dy = from.top - to.top;
+    if (!dx && !dy && from.width === to.width && from.height === to.height) return;
+    card.animate(
+      [
+        {
+          transformOrigin: "top left",
+          transform: `translate(${dx}px, ${dy}px) scale(${from.width / to.width}, ${from.height / to.height})`,
+        },
+        { transformOrigin: "top left", transform: "none" },
+      ],
+      { id: "columns", duration: 460, easing: "cubic-bezier(.32, 0, .2, 1)" },
+    );
+  });
+}
 listMenu.onclick = (e) => {
   e.stopPropagation();
   const item = e.target.closest("[data-value]");
@@ -2151,22 +3605,7 @@ listMenu.onclick = (e) => {
     v = item.dataset.value,
     a = listAnchor;
   closeList(true);
-  if (key === "columns") {
-    const grid = $("#grid"),
-      scroll = $("#galleryScroll"),
-      top = scroll.getBoundingClientRect().top;
-    const anchor = [...grid.children].find(
-      (x) => x.getBoundingClientRect().bottom > top,
-    );
-    const before = anchor?.getBoundingClientRect().top;
-    preferredColumns = Number(v);
-    save("columns", preferredColumns);
-    columns();
-    if (anchor && scroll.scrollTop > 0)
-      scroll.scrollTop += anchor.getBoundingClientRect().top - before;
-    reveal(grid, 5);
-    return;
-  }
+  if (key === "columns") return changeColumns(Number(v));
   if (key === "mode") return action(v, a);
   if (key === "filter" || key === "rate") {
     a.value = v;
@@ -2176,14 +3615,7 @@ listMenu.onclick = (e) => {
     return;
   }
 
-  if(key==="family")cfg.family[modelKey()]=v;
-  if (key === "speed") cfg.speed[mode()] = v;
-  if (key === "precision") cfg.fidelity = v;
 
-  popup(pop==="quality"?"quality":"settings", true);
-  controls();
-  const trigger = $('[data-list="' + key + '"]');
-  trigger?.focus({ preventScroll: true });
 };
 document.addEventListener(
   "pointerdown",
@@ -2492,7 +3924,7 @@ function dateEditor() {
     "<small>可直接输入 19:45，或粘贴完整日期和时间。按当前浏览器所在时区安排。</small>"
   );
 }
-function renderPlan(animate = true) {
+function renderPlan() {
   const { kind, minutes, task } = draftPlan;
   const modes = [
     ["now", "马上", "play"],
@@ -2509,16 +3941,16 @@ function renderPlan(animate = true) {
               (n) =>
                 '<button data-idle="' +
                 n +
-                '" class="' +
-                (minutes === n ? "on" : "") +
+                '" aria-pressed="' +
+                (minutes === n) +
                 '">' +
                 n +
                 " 分钟</button>",
             )
             .join("") +
           '</div><h3>显卡也需空闲</h3><p id="idleRule"></p><strong id="idleGpu"></strong><p id="idleMetrics"></p><small>两项同时满足才会开始。恢复操作不会中断生成。</small>'
-        : "<h3>按队列顺序生成</h3><p>没有其他任务时立即开始。有任务正在运行时，等待它完成。已到点的定时任务和普通任务优先于闲时任务。</p>";
-  planner.classList.toggle("wide", kind === "at");
+        : '<div class="nowPlan">' + icon("play") + "<h3>按队列顺序生成</h3><p>没有其他任务时立即开始。有任务正在运行时，等待它完成。已到点的定时任务和普通任务优先于闲时任务。</p></div>";
+  planner.dataset.kind = kind;
   planner.innerHTML =
     '<div class="between"><h2 id="planTitle">' +
     (task ? "更改开始方式" : "安排生成") +
@@ -2547,7 +3979,7 @@ function renderPlan(animate = true) {
     "</button></footer>";
   paintIdleGpu();
   inspectModels();
-  if (animate) reveal(planner.querySelector(".planBody"));
+  reveal(planner.querySelector(".planBody"), 0);
   updatePlanSummary();
   centerTime();
 }
@@ -2590,10 +4022,24 @@ function updatePlanSummary() {
   label.classList.toggle("invalid", !!error);
   saveButton.disabled = !!error;
 }
-function setStamp(stamp) {
+function setStamp(stamp, keepTimePosition = false) {
   draftPlan.value = stamp;
   draftPlan.month = monthOf(stamp);
-  renderPlan(false);
+  const input = $("#timeText");
+  input.value = stamp.slice(11);
+  delete input.dataset.invalid;
+  planner.querySelector(".calendar").outerHTML = calendar();
+  const grid = planner.querySelector(".timeGrid");
+  if (keepTimePosition) {
+    for (const button of grid.children) {
+      button.setAttribute("aria-pressed", String(button.dataset.stamp === stamp));
+      button.disabled = Date.parse(button.dataset.stamp) <= Date.now();
+    }
+  } else {
+    grid.innerHTML = timeGrid();
+    centerTime();
+  }
+  updatePlanSummary();
 }
 planner.addEventListener("input", (e) => {
   if (e.target.id !== "timeText") return;
@@ -2652,12 +4098,18 @@ planner.addEventListener("click", async (e) => {
   }
   if ("planClose" in d) return planner.close();
   if (d.kind) {
+    if (draftPlan.kind === d.kind) return;
     draftPlan.kind = d.kind;
-    return renderPlan();
+    renderPlan();
+    planner.querySelector('[data-kind][aria-pressed="true"]').focus({preventScroll: true});
+    return;
   }
   if (d.idle) {
     draftPlan.minutes = +d.idle;
-    return renderPlan(false);
+    for (const option of planner.querySelectorAll("[data-idle]")) {
+      option.setAttribute("aria-pressed", String(option === b));
+    }
+    return updatePlanSummary();
   }
   if (d.month) {
     draftPlan.month.setMonth(draftPlan.month.getMonth() + Number(d.month));
@@ -2666,7 +4118,7 @@ planner.addEventListener("click", async (e) => {
     return;
   }
   if (d.day) return setStamp(d.day + draftPlan.value.slice(10));
-  if (d.stamp) return setStamp(d.stamp);
+  if (d.stamp) return setStamp(d.stamp, !!b.closest(".timeGrid"));
   if ("planSave" in d) {
     updatePlanSummary();
     if (b.disabled) return;
@@ -2827,6 +4279,7 @@ function remap(text, bindings) {
   );
 }
 function displayPrompt(p) {
+  if (p.edit_version) return remap(p.original_prompt || editLabels[p.direction],p.bindings);
   if (p.studio_prompt) return remap(p.original_prompt || "", p.bindings);
   let text = p.mode === "ref2va" ? p.prompt : p.original_prompt || p.prompt;
   if (p.mode === "fl2va") {
@@ -2914,18 +4367,22 @@ function rememberRange() {
 }
 document.addEventListener("selectionchange", rememberRange);
 function restoreRange() {
-  prompt.focus({ preventScroll: true });
-  const r =
-    savedRange && prompt.contains(savedRange.commonAncestorContainer)
-      ? savedRange.cloneRange()
-      : document.createRange();
-  if (!savedRange || !prompt.contains(savedRange.commonAncestorContainer)) {
+  const empty = !prompt.value;
+  const top = prompt.scrollTop;
+  const hasRange = !empty && savedRange && prompt.contains(savedRange.commonAncestorContainer);
+  const r = hasRange ? savedRange.cloneRange() : document.createRange();
+  if (!hasRange) {
     r.selectNodeContents(prompt);
-    r.collapse(false);
+    r.collapse(empty);
   }
+  unfoldComposer();
+  prompt.focus({ preventScroll: true });
   const s = getSelection();
   s.removeAllRanges();
   s.addRange(r);
+  savedRange = r.cloneRange();
+  prompt.scrollTop = hasRange ? top : empty ? 0 : prompt.scrollHeight;
+  if (empty) prompt.scrollLeft = 0;
   return r;
 }
 function insertReference(id, mention = false) {
@@ -3153,7 +4610,8 @@ function showPeek(anchor) {
   if (previewAnchor === anchor && peek.matches(":popover-open")) return;
   previewAnchor = anchor;
   const history = viewer.contains(anchor);
-  const parent = history ? viewer : document.body;
+  const editing=continuationDialog.contains(anchor);
+  const parent = editing ? continuationDialog : history ? viewer : document.body;
   if (peek.parentNode !== parent) parent.append(peek);
   peek.innerHTML =
     '<div class="peekMedia">' +
@@ -3165,7 +4623,7 @@ function showPeek(anchor) {
     '</div><div class="peekActions"><button data-peek="view">' +
     icon("maximize-2") +
     "预览</button>" +
-    (!frameMode ? '<button data-peek="insert">引用</button>' : "") +
+    (editing || !frameMode ? '<button data-peek="insert">引用</button>' : "") +
     '<button data-peek="replace">替换</button><button data-peek="remove" aria-label="移除引用">' +
     icon("x") +
     "</button></div>";
@@ -3178,7 +4636,7 @@ function showPeek(anchor) {
   reveal(peek, 7);
 }
 const anchorSelector =
-  "#inputs .tile.filled,#prompt .refChip,#details .refChip";
+  "#inputs .tile.filled,#editRefs .tile.filled,#prompt .refChip,#details .refChip";
 document.addEventListener("focusin", (e) => {
   const a = e.target.closest(anchorSelector);
   if (a && a.matches(":focus-visible")) showPeek(a);
@@ -3239,6 +4697,13 @@ peek.onclick = (e) => {
       mediaHTML(a, true);
     lightbox.showModal();
     reveal(lightbox, 7);
+    return;
+  }
+  if(continuationDialog.open){
+    if(op==="insert") return insertEditTag(id);
+    if(op==="replace"){replacing=id;openDrawer("assets");return}
+    changeEditReference(continuationSettings().opt,id);
+    updateContinuation();
     return;
   }
   if (op === "insert") return insertReference(id);

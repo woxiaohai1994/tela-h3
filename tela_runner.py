@@ -381,6 +381,25 @@ def _quant_args(fidelity="fast",family="nvfp4"):
 
 # ---------------------------------------------------------------- 四种模式
 
+# Pika's raw times are [1000, 750, 500, 250, 100, 40, 0].
+# Tela takes shifted video sigmas and derives the audio clock from --shift.
+# LCM re-noises the clean prediction between steps, unlike Euler.
+KNOTS_PIKA_6 = ",".join(f"{sigma(t / 1000, 12):.9g}" for t in (1000, 750, 500, 250, 100, 40, 0))
+
+
+EDIT_TURBO = ("turbo4", "turbo8")
+
+
+def video_sampling(mode, lora):
+    adapter = _resolve_lora(lora, mode)
+    if lora in ("pika_fl2va", "pika_ref2va"):
+        sampler, shift, knots = "lcm", "12/3", KNOTS_PIKA_6
+    else:
+        sampler, shift = "euler", "6/3"
+        knots = {"turbo4": KNOTS_TURBO_4, "turbo8": KNOTS_TURBO_8}.get(lora, KNOTS_BASE_25)
+    return [*adapter, "--sampler", sampler, "--cfg", "1.0", "--shift", shift, "--knots", knots]
+
+
 def run_t2v(prompt: str, *, size=(1280, 704), frames: int = 73, seed: int = -1,
             lora: str = "turbo4", audio: str = "generate",
             fidelity: str = "fast", out_path: Optional[str] = None,
@@ -391,26 +410,12 @@ def run_t2v(prompt: str, *, size=(1280, 704), frames: int = 73, seed: int = -1,
     w, h = snap_size(*size)
     out = Path(out_path) if out_path else _new_out_path(".mp4", "t2v")
 
-    if lora == "turbo4":
-        sampler, shift, knots = "euler", "6/3", KNOTS_TURBO_4
-    elif lora == "turbo8":
-        sampler, shift, knots = "euler", "6/3", KNOTS_TURBO_8
-    elif lora == "pika_fl2va":
-        sampler, shift, knots = "euler", "6/3", None  # pika 6 步走默认 ladder
-    else:  # 不挂 LoRA → 25 步 base
-        sampler, shift, knots = "euler", "6/3", KNOTS_BASE_25
-
     args = [
         "--models", MODELS_DIR,
         "--checkpoint", ck,
         *_quant_args(fidelity,family),
         "--spark", "on",
-        *_resolve_lora(lora, "fl2va"),
-        "--sampler", sampler, "--cfg", "1.0", "--shift", shift,
-    ]
-    if knots:
-        args += ["--knots", knots]
-    args += [
+        *video_sampling("fl2va", lora),
         "--size", f"{w}x{h}", "--frames", frames,
         "--audio", audio, "--seed", seed,
         "--preview", "on",
@@ -422,7 +427,7 @@ def run_t2v(prompt: str, *, size=(1280, 704), frames: int = 73, seed: int = -1,
 
 def run_ref2va(prompt: str, refs: list, *, size=(1280, 704), frames: int = 73,
                seed: int = -1, audio: str = "generate", fidelity: str = "fast",
-               lora: str = "pika_ref2va", out_path: Optional[str] = None,
+               lora: str = "pika_ref2va", out_path: Optional[str] = None, edit_turbo=False,
                **kw) -> RenderResult:
     """
     参考生视频 / 图生视频 / 多参考合成（Ref2VA）。
@@ -443,14 +448,10 @@ def run_ref2va(prompt: str, refs: list, *, size=(1280, 704), frames: int = 73,
         "--checkpoint", ck,
         *_quant_args(fidelity,family),
         "--spark", "on",
+        # Cross-load only the tested FL Turbo adapters. Keep the Ref2VA
+        # checkpoint and all reference streams, with Turbo's own Euler grid.
+        *video_sampling("fl2va" if edit_turbo and lora in EDIT_TURBO else "ref2va", lora),
     ]
-    if lora == "pika_ref2va":
-        name = LORAS["pika_ref2va"][0]
-        args += ["--lora", "none", "--lora", f"{name}:1.0:branch",
-                 "--sampler", "euler", "--cfg", "1.0", "--shift", "6/3"]
-    else:  # 25 步 base
-        args += ["--lora", "none", "--sampler", "euler", "--cfg", "1.0",
-                 "--shift", "6/3", "--knots", KNOTS_BASE_25]
 
     for r in refs:
         if isinstance(r, (tuple, list)):
@@ -490,21 +491,12 @@ def run_fl2va_keyframes(prompt: str, *, first_frame: Optional[str] = None,
     frames = max(5, snap_frames(frames))
     out = Path(out_path) if out_path else _new_out_path(".mp4", "fl2va")
 
-    if lora == "turbo8":
-        knots = KNOTS_TURBO_8
-    elif lora == "turbo4":
-        knots = KNOTS_TURBO_4
-    else:
-        knots = KNOTS_BASE_25
-
     args = [
         "--models", MODELS_DIR,
         "--checkpoint", ck,
         *_quant_args(fidelity,family),
         "--spark", "on",
-        *_resolve_lora(lora, "fl2va"),
-        "--sampler", "euler", "--cfg", "1.0", "--shift", "6/3",
-        "--knots", knots,
+        *video_sampling("fl2va", lora),
         "--frames", frames,
         "--audio", audio, "--seed", seed,
         "--preview", "on",
