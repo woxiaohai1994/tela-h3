@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width,initial-scale=1,viewport-fit=cover"
+    />
+    <title>Tela H3 · 视频工作台</title>
+    <link rel="stylesheet" href="/ui/style.css?v=studio13" />
+  </head>
+  <body>
+    <header class="top">
+      <strong class="brand"
+        ><svg viewBox="0 0 40 36" fill="none">
+          <path fill="#c6adff" d="M0 13 9 2h31l-9 11z" />
+          <path fill="#9870e8" d="M13 14h14v14l-14 7z" />
+          <path fill="#714cc1" d="m13 14 14 7v-7z" /></svg
+        >Tela H3</strong
+      ><button class="active" data-do="home">创作</button
+      ><button data-do="assets">素材库</button><span class="grow"></span
+      ><button id="gpu" data-do="gpuInfo" aria-label="查看电脑负载和已加载模型">
+        连接中</button
+      ><button data-do="queue">
+        <i data-i="layers"></i>任务 <span id="count">0</span></button
+      ><button data-do="prefs" title="工作台设置">
+        <i data-i="settings"></i>
+      </button>
+    </header>
+    <main>
+      <div class="toolbar">
+        <h1>我的作品</h1>
+        <button id="filter" data-list="filter" aria-haspopup="listbox"></button
+        ><span class="grow"></span
+        ><input
+          id="search"
+          type="search"
+          placeholder="搜索提示词或种子"
+          hidden
+        /><button data-do="selectMode" id="selectMode">选择</button
+        ><button data-do="trash" title="回收站"><i data-i="trash-2"></i></button
+        ><button data-do="search" title="搜索"><i data-i="search"></i></button
+        ><button data-do="favorites" title="只看收藏">
+          <i data-i="heart"></i></button
+        ><button
+          id="columns"
+          data-list="columns"
+          aria-haspopup="listbox"
+          aria-label="每行视频数量"
+        ></button>
+      </div>
+      <div id="selectionBar" class="wrap" hidden></div>
+      <div id="galleryScroll" tabindex="0" aria-label="滚动浏览作品">
+        <section id="grid" aria-label="作品画廊"></section>
+        <button id="more" data-do="more" hidden>加载更多</button>
+      </div>
+    </main>
+    <section id="dock" aria-label="视频创作">
+      <div id="popup" hidden></div>
+      <div class="glass">
+        <div id="dropHint" aria-live="polite"></div>
+        <div class="compose">
+          <div id="inputs"></div>
+          <div
+            id="prompt"
+            contenteditable="true"
+            role="textbox"
+            aria-multiline="true"
+            aria-label="视频提示词"
+            data-placeholder="描述画面、动作和声音，输入 @ 引用素材…"
+            spellcheck="false"
+          ></div>
+          <button data-do="expand" title="展开或收起提示词">
+            <i data-i="maximize-2"></i>
+          </button>
+        </div>
+        <div class="controls">
+          <button id="mode" data-do="mode"></button
+          ><button id="size" data-do="settings"></button
+          ><button id="duration" data-do="duration"></button
+          ><button id="quality" data-do="quality"></button
+          ><button id="audio" data-do="audio"></button
+          ><button data-do="settings" title="生成设置">
+            <i data-i="sliders-horizontal"></i></button
+          ><span class="grow"></span
+          ><button
+            id="plan"
+            data-do="plan"
+            aria-haspopup="dialog"
+            title="安排生成时间"
+          ></button
+          ><small id="estimate"></small
+          ><button
+            class="primary"
+            id="generate"
+            data-do="generate"
+            title="生成 Ctrl + Enter"
+          >
+            生成 ↑
+          </button>
+        </div>
+      </div>
+    </section>
+    <input
+      type="file"
+      multiple
+      hidden
+      id="files"
+      accept="image/*,video/*,audio/*"
+    />
+    <dialog id="drawer">
+      <div class="bar">
+        <h2 id="drawerTitle"></h2>
+        <span class="grow"></span
+        ><button data-do="closeDrawer" title="关闭"><i data-i="x"></i></button>
+      </div>
+      <div id="drawerBody"></div>
+    </dialog>
+    <dialog id="viewer">
+      <div class="bar viewerTop">
+        <button data-do="closeViewer">
+          <i data-i="arrow-left"></i>返回作品</button
+        ><strong id="videoTitle"></strong><span class="grow"></span
+        ><button data-do="removeWork" title="移入回收站">
+          <i data-i="trash-2"></i></button
+        ><button data-do="star" title="收藏"><i data-i="heart"></i></button
+        ><a id="download" download title="下载视频" aria-label="下载视频"
+          ><i data-i="download"></i></a
+        ><button data-do="info" title="显示或隐藏参数">
+          <i data-i="panel-right"></i></button
+        ><button data-do="closeViewer" title="关闭"><i data-i="x"></i></button>
+      </div>
+      <div class="viewerLayout">
+        <section class="cinema">
+          <div id="stage">
+            <video id="player" playsinline preload="metadata"></video
+            ><input
+              type="range"
+              id="seek"
+              min="0"
+              max="1"
+              step="any"
+              value="0"
+              aria-label="播放进度"
+            />
+            <div class="transport">
+              <button data-do="play" title="播放或暂停"></button
+              ><button data-do="back" title="上一帧">
+                <i data-i="skip-back"></i></button
+              ><button data-do="forward" title="下一帧">
+                <i data-i="skip-forward"></i></button
+              ><small id="clock"></small><span class="grow"></span
+              ><button data-do="capture" title="提取当前帧">
+                <i data-i="camera"></i><span>提取帧</span></button
+              ><button
+                id="rate"
+                data-list="rate"
+                aria-haspopup="listbox"
+              ></button
+              ><button data-do="mute" title="静音"></button
+              ><input
+                id="volume"
+                type="range"
+                min="0"
+                max="1"
+                step=".01"
+                value="1"
+                aria-label="音量"
+              /><button data-do="loop" title="循环播放"></button
+              ><button data-do="full" title="全屏">
+                <i data-i="maximize"></i>
+              </button>
+            </div>
+          </div>
+          <div class="strip">
+            <button data-do="prev" title="上一条">
+              <i data-i="chevron-left"></i>
+            </button>
+            <div id="film"></div>
+            <button data-do="next" title="下一条">
+              <i data-i="chevron-right"></i>
+            </button>
+          </div>
+        </section>
+        <aside>
+          <div id="details"></div>
+          <footer>
+            <button data-do="again" title="换随机种子再生成一条">
+              再次生成</button
+            ><button class="primary" data-do="reuse">复用参数</button>
+          </footer>
+        </aside>
+      </div>
+    </dialog>
+    <dialog id="capture">
+      <h2>提取当前帧</h2>
+      <img id="still" alt="当前视频帧" />
+      <div class="wrap">
+        <a download="tela-frame.png" id="saveStill">保存图片</a
+        ><button data-use="ref">用作参考</button
+        ><button data-use="first">用作首帧</button
+        ><button data-use="last">用作尾帧</button
+        ><button data-do="closeCapture">取消</button>
+      </div>
+    </dialog>
+    <dialog id="planner" aria-labelledby="planTitle"></dialog>
+    <dialog id="ask"></dialog>
+    <div id="toast" role="status" hidden></div>
+    <script type="module" src="/ui/app.js?v=studio13"></script>
+  </body>
+</html>
