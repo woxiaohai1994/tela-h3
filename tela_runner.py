@@ -4,11 +4,10 @@ tela_runner.py — MiniMax-H3 / tela 命令行封装层
 
 把 tela render 的四种生成模式封装成 Python 函数，供 WebUI 后端调用。
 
-设计要点（基于实测确认的事实）：
-  1. tela render 必须显式传 --checkpoint，否则会走 presets/default.txt
-     （那个 preset 要 ref2va int8 + pika lora，我们没有）
-  2. 传了 --checkpoint 会跳过 preset，spark 变成 dense → 必须显式 --spark on
-  3. NVFP4 checkpoint 在 sm_120 上自动选 dit=nvfp4；dit=nvfp4a8 画质更高
+生成参数：
+  1. 视频权重和适配器来自 hardware 与 models.lock.json。
+  2. 显式传入 checkpoint、量化方式和 Spark 设置，避免依赖引擎默认预设。
+  3. NVFP4 和 NVFP4A8 共用权重，可按任务切换。
   4. knots = sigma 调度，公式 sigma(t) = shift*t / (1 + (shift-1)*t)
      8-step turbo 用 shift=6、t=i/8；25-step base 用 shift=3、t=i/25
   5. --frames 只能是 1（静帧）或 17k+5
@@ -58,14 +57,6 @@ class Checkpoint:
 
 
 CHECKPOINTS = {
-    "fl2va": Checkpoint(
-        "fl2va", "minimax-h3-fl2va-nvfp4.safetensors",
-        "文生视频 / 首尾帧（FL2VA）", ("t2v", "fl2va"),
-    ),
-    "ref2va": Checkpoint(
-        "ref2va", "minimax-h3-ref2va-nvfp4.safetensors",
-        "参考生视频 / 多参考 / 图生视频（Ref2VA）", ("ref2va",),
-    ),
     "image": Checkpoint(
         "image", "minimax-h3-image-nvfp4.safetensors",
         "高清静帧出图（H3-Image）", ("image",),
@@ -73,16 +64,7 @@ CHECKPOINTS = {
 }
 
 # LoRA 清单：key -> (文件名, 说明, 适用 checkpoint)
-LORAS = {
-    "turbo4": ("minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
-               "FL2VA 4 步加速（768p）", "fl2va"),
-    "turbo8": ("minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors",
-               "FL2VA 8 步加速（官方文档同款）", "fl2va"),
-    "pika_ref2va": ("pika_h3_flex_ref2va_v1_bf16.safetensors",
-                    "Ref2VA 6 步蒸馏", "ref2va"),
-    "pika_fl2va": ("pika_h3_flex_fl2va_v1_bf16.safetensors",
-                   "FL2VA 6 步蒸馏", "fl2va"),
-}
+LORAS = {key: (name, desc, mode) for key, (mode, name, desc) in hw.ADAPTERS.items()}
 
 
 # ---------------------------------------------------------------- 采样调度
