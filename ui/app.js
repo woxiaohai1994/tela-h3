@@ -61,6 +61,8 @@ async function api(path, data, method) {
     body: file ? data : JSON.stringify(data),
   });
   const j = await r.json();
+  if (r.status === 404 && path.startsWith("video-timeline/") && j.detail === "Not Found")
+    throw Error("当前服务仍在使用旧版接口。请重启 Tela H3 工作台并刷新页面。");
   if (!r.ok)
     throw Error(
       typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail),
@@ -71,6 +73,7 @@ window.addEventListener("unhandledrejection", (e) =>
   toast(e.reason.message || String(e.reason)),
 );
 const modes = { t2v: "文生视频", ref2va: "参考生视频", fl2va: "首尾帧", continuation: "编辑视频" };
+const taskPageSize = 50;
 const speeds = {
   turbo4: "Turbo · 4 步",
   turbo8: "Turbo · 8 步",
@@ -103,6 +106,9 @@ let presets,
   assets = [],
   historyRows = [],
   tasks = [],
+  taskPage = 0,
+  shownTaskPage = 0,
+  moreTasks = false,
   paused = false,
   refs = [],
   first = null,
@@ -306,7 +312,17 @@ function stopHover() {
   }
 }
 function card(t) {
-  return `<article class="card"><button class="cover" data-open="${t.id}" aria-label="播放 ${esc(title(t.params))}"><img loading="lazy" src="${cover(t)}" alt="视频封面"><span class="badge">${clock((t.params.total_frames || t.params.frames) / 24)}</span></button><div class="quick">${btn("star", icon("heart"), "收藏", favorites.has(t.id) ? "starred" : "")}${ib("reuse", "copy", "复用参数")}<a download href="${t.result.url}" title="下载视频" aria-label="下载视频">${icon("download")}</a>${ib("removeWork", "trash-2", "移入回收站")}</div><span class="caption" title="${esc(raw(t.params))}">${esc(title(t.params))}</span></article>`;
+  return `<article class="card">
+    <button class="cover" data-open="${t.id}" aria-label="播放 ${esc(title(t.params))}"><img loading="lazy" src="${cover(t)}" alt="视频封面"><span class="badge">${clock(t.params.duration_us?t.params.duration_us/1e6:(t.params.total_frames || t.params.frames) / 24)}</span></button>
+    <div class="quick">
+      <button data-do="extendVideo" title="编辑视频" aria-label="编辑视频">${icon("video-edit")}</button>
+      ${btn("star", icon("heart"), "收藏", favorites.has(t.id) ? "starred" : "")}
+      ${ib("reuse", "copy", "复用参数")}
+      <a download href="${t.result.url}" title="下载视频" aria-label="下载视频">${icon("download")}</a>
+      ${ib("removeWork", "trash-2", "移入回收站")}
+    </div>
+    <span class="caption" title="${esc(raw(t.params))}">${esc(title(t.params))}</span>
+  </article>`;
 }
 function gpuWait(g) {
   if (!g) return "正在读取显卡状态";
@@ -970,6 +986,8 @@ function setChoice(k, v) {
 function changeEditReference(opt,id,next=null){
   const old=editTag(opt,id),index=opt.refs.indexOf(id);
   if(index<0 || next===id)return;
+  if(next&&opt.refs.includes(next))throw Error("该素材已在使用");
+  if(next&&asset(next)?.kind!==asset(id)?.kind)throw Error("请选择同类型素材");
   opt.refs.splice(index,1);
   if(next){
     addReference(opt,next);
@@ -978,14 +996,15 @@ function changeEditReference(opt,id,next=null){
   }
   opt.text=(opt.text||"").replace(/@(?:图|视频|音频)\d+/g,t=>t===old?(next?editTag(opt,next):""):t);
   if(!opt.text.trim()) opt.text="";
-  if(continuationSettings().opt===opt) editStory.value=opt.text;
+  delete opt.bindings[old];
+  if(continuationInfo?.opt===opt) editStory.value=opt.text;
 }
 function editingAssets(){return continuationDialog.open && drawer==="assets"}
 function pick(id) {
   if(editingAssets()){
     const {opt}=continuationSettings();
     if(replacing){changeEditReference(opt,replacing,id);closeDrawer();updateContinuation();return}
-    if(editStory.value[editStory.selectionStart-1]==="@"){
+    if(editMentionPending){
       closeDrawer();
       return insertEditTag(id);
     }
@@ -1128,7 +1147,7 @@ function openDrawer(k) {
 function drawDrawer() {
   $("#drawerTitle").textContent = {
     assets: replacing ? "替换 " + asset(replacing)?.tag : "素材库",
-    queue: "任务队列",
+    queue: "任务列表",
     prefs: "工作台设置",
     trash: "回收站",
   }[drawer];
@@ -1155,11 +1174,28 @@ function drawDrawer() {
     html =
       btn("pause", paused ? "继续队列" : "暂停后续任务") +
       tasks
-        .map(
-          (t) =>
-            `<section class="task" data-task="${t.id}"><h3>${modes[t.mode]} · ${{ queued: "排队", running: "生成中", failed: "失败", done: "已完成", cancelled: "已取消" }[t.status]}</h3><p>${esc(title(t.params))}</p><div class="live">${["queued", "running"].includes(t.status) ? status(t) : esc(t.error || sec(t.elapsed))}</div><div class="wrap">${t.status === "queued" ? btn("reschedule", "改时间") : ""}${["queued", "running"].includes(t.status) ? btn("cancel", "取消任务") : btn("reuse", "复用参数")}${t.status === "done" && historyRows.some((x) => x.id === t.id) ? btn("viewTask", "查看") : ""}</div></section>`,
-        )
-        .join("");
+        .map((t) => {
+          const p = t.params;
+          const direction = p.direction === "middle" && p.resume_frame > p.split_frame ? "replace" : p.direction;
+          const label = t.mode === "continuation" ? editLabels[direction] || modes[t.mode] : modes[t.mode];
+          const pending = ["queued", "running"].includes(t.status);
+          const state = { queued: "排队", running: "处理中", failed: "失败", done: "已完成", cancelled: "已取消" }[t.status];
+          const detail = t.error || sec(t.elapsed);
+          return `<section class="task" data-task="${esc(t.id)}">
+            <h3>${esc(label || t.mode)} · ${state}</h3>
+            <p>${esc(title(t.params) || t.result?.name || label || t.mode)}</p>
+            <small>${esc(date(t.created))}</small>
+            <div class="live">${pending ? status(t) : esc(detail)}${t.status === "done" && !t.output_available ? " · 成品文件不可用" : ""}</div>
+            <div class="wrap">${t.status === "queued" ? btn("reschedule", "改时间") : ""}
+              ${pending ? btn("cancel", "取消任务") : btn("reuse", "复用参数")}
+              ${t.output_available ? btn("viewTask", "查看成品") : ""}</div></section>`;
+        })
+        .join("") +
+      (!tasks.length ? '<p class="muted">暂无任务</p>' : "") +
+      (shownTaskPage || moreTasks ? `<div class="wrap">
+        ${shownTaskPage ? btn("previousTaskPage", "上一页") : ""}
+        <small>第 ${shownTaskPage + 1} 页</small>
+        ${moreTasks ? btn("nextTaskPage", "下一页") : ""}</div>` : "");
   if(drawer==="prefs")html+='<h3>关于 Tela H3</h3><p>原作者 · 小海（woxiaohai1994）</p><a href="https://github.com/woxiaohai1994/tela-h3" target="_blank" rel="noopener noreferrer">项目主页与使用许可 ↗</a>';
   $("#drawerBody").innerHTML = html;
   reveal($("#drawerBody"), 4);
@@ -1243,1004 +1279,885 @@ function closeViewer() {
   current = null;
 }
 const continuationDialog = $("#continuation");
-const continuationForm = $("#continuationForm");
 let continuationInfo;
-const frameVideos = all("#framePair video");
-const timeline = continuationForm.elements.timeline;
-let stripVideo, previewRequest, stripObserver;
-
-function releasePreviews() {
-  stripObserver?.disconnect();
-  stripObserver = null;
-  cancelAnimationFrame(previewRequest);
-  for (const video of [...frameVideos, stripVideo].filter(Boolean)) {
-    video.onloadedmetadata = video.onseeked = video.onerror = null;
-    video.removeAttribute("src");
-    video.load();
-  }
-  stripVideo = null;
-}
-continuationDialog.addEventListener("close", releasePreviews);
-
-// Seek inside each frame, away from timestamp rounding at the frame boundary.
-function frameTime(index) {
-  return (index + 0.5) / continuationInfo.fps;
-}
-function loadPreviews(source) {
-  releasePreviews();
-  $("#frameError").hidden = true;
-  const url = "/files/output/" + encodeURIComponent(source);
-  for (const video of frameVideos) {
-    video.onerror = () => ($("#frameError").hidden = false);
-    video.onloadedmetadata = () => (video.currentTime = frameTime(+video.dataset.frame));
-    video.src = url;
-  }
-  // One independent decoder fills the overview without moving either preview.
-  const canvas = $("#frameTrack canvas"), ctx = canvas.getContext("2d");
-  const video = stripVideo = document.createElement("video");
-  video.muted = true;
-  video.preload = "auto";
-  const count = Math.min(continuationInfo.frames, Math.max(1, Math.round(editTrack.clientWidth / 80)));
-  // Cache small samples once. Zoom changes the number of tiles, never their aspect ratio.
-  const samples = [];
-  function paintStrip() {
-    canvas.width = Math.max(1, canvas.clientWidth * 2);
-    canvas.height = Math.max(1, canvas.clientHeight * 2);
-    const tiles = Math.min(count, Math.max(1, Math.round(canvas.clientWidth / 80)));
-    const width = canvas.width / tiles;
-    for (let j = 0; j < tiles; j++) {
-      const sample = samples[Math.round(j * (count - 1) / Math.max(1, tiles - 1))];
-      if (!sample) continue;
-      const scale = Math.max(width / sample.width, canvas.height / sample.height);
-      const w = width / scale, h = canvas.height / scale;
-      ctx.drawImage(sample, (sample.width - w) / 2, (sample.height - h) / 2,
-        w, h, j * width, 0, width, canvas.height);
-    }
-  }
-  stripObserver = new ResizeObserver(paintStrip);
-  stripObserver.observe(canvas);
-  let i = 0;
-  function seekSample() {
-    const index = Math.round(i * (continuationInfo.frames - 1) / Math.max(1, count - 1));
-    video.currentTime = frameTime(index);
-  }
-  video.onloadedmetadata = seekSample;
-  video.onseeked = () => {
-    const sample = document.createElement("canvas");
-    const scale = 200 / Math.min(video.videoWidth, video.videoHeight);
-    sample.width = Math.round(video.videoWidth * scale);
-    sample.height = Math.round(video.videoHeight * scale);
-    sample.getContext("2d").drawImage(video, 0, 0, sample.width, sample.height);
-    samples.push(sample);
-    paintStrip();
-    if (++i < count) seekSample();
-    else {
-      video.removeAttribute("src");
-      video.load();
-    }
-  };
-  video.src = url;
-}
-
-const track = $("#frameTrack");
-const handles = $("#cutHandles");
-// Cuts are shared frame boundaries. Only the selected interval is rendered.
-function clipAt(cuts,frame) {
-  return Math.max(0,cuts.findIndex(n=>n>frame)-1);
-}
-function hasEdit(clip) { return !!clip.text?.trim() || clip.refs.length>0 }
-function activateClip(info) {
-  const text=info.clips[info.selected].text||"";
-  if(info.direction==="replace" && editStory.value!==text) editStory.value=text;
-}
-function rememberCuts(info) {
-  info.undo.push({clips:[...info.clips],cuts:[...info.cuts],selected:info.selected,cursor:info.cursor});
-  if(info.undo.length>100) info.undo.shift();
-}
-function scrubClip(frame) {
-  const info=continuationInfo;
-  info.cursor=Math.max(0,Math.min(info.frames-1,Math.round(frame)));
-  info.selected=clipAt(info.cuts,info.cursor);
-  activateClip(info);
-  updateContinuation();
-}
-function splitClip() {
-  stopFramePlayback();
-  const info=continuationInfo, at=info.cursor;
-  if(!at) return;
-  rememberCuts(info);
-  const i=info.cuts.indexOf(at);
-  if(i>0){
-    const left=info.clips[i-1],right=info.clips[i];
-    info.clips.splice(i-1,2,hasEdit(right)?right:left);
-    info.cuts.splice(i,1);
-  } else {
-    const j=clipAt(info.cuts,at);
-    info.clips.splice(j+1,0,structuredClone(info.clips[j]));
-    info.cuts.splice(j+1,0,at);
-  }
-  scrubClip(at);
-}
-$("#splitClip").onclick=splitClip;
-$("#undoCut").onclick=()=>{
-  stopFramePlayback();
-  const info=continuationInfo;
-  if(info.undo.length) Object.assign(info,info.undo.pop());
-  activateClip(info);
-  updateContinuation();
+const editLabels = {
+  whole: "整段编辑",
+  before: "片头补拍",
+  middle: "中间插入",
+  replace: "局部编辑",
+  after: "片尾续拍",
 };
-function paintCuts({split,resume,frames}) {
-  const info=continuationInfo, cuts=info.cuts;
-  track.style.setProperty("--cut-a",100*split/frames+"%");
-  track.style.setProperty("--cut-b",100*resume/frames+"%");
-  track.classList.toggle("narrowClip",(resume-split)*track.clientWidth/frames<38);
-  const edited=$("#editedMarks"), visible=[];
-  info.clips.forEach((clip,i)=>{
-    if(i!==info.selected && hasEdit(clip)) visible.push([cuts[i],cuts[i+1]]);
-  });
-  const signature=frames+"/"+JSON.stringify(visible);
-  if(edited.dataset.key!==signature){
-    edited.dataset.key=signature;
-    edited.innerHTML=visible.map(([a,b])=>'<span title="已编辑 · '+continuationSeconds(a)+'–'+continuationSeconds(b)+' 秒" style="left:'+100*a/frames+'%;width:'+100*(b-a)/frames+'%"><b>✓ 已编辑</b></span>').join("");
-  }
-  const marks=$("#clipCuts"), key=frames+"/"+cuts.join(",");
-  if(marks.dataset.key!==key){
-    marks.dataset.key=key;
-    marks.innerHTML=cuts.slice(1,-1).map(n=>'<i style="left:'+100*n/frames+'%"></i>').join("");
-  }
-  for(const side of ["left","right"]){
-    const grip=handles.querySelector('[data-side='+side+']'), range=grip.querySelector("input");
-    const left=side==="left",pos=left?split:resume;
-    grip.style.left=100*pos/frames+"%";
-    range.min=left?(cuts[info.selected-1]??0):split+1;
-    range.max=left?resume-1:(cuts[info.selected+2]??frames);
-    range.value=pos;
-    range.setAttribute("aria-valuetext",continuationSeconds(pos)+" 秒");
-    grip.title=left?"拖动调整起点":"拖动调整终点";
-  }
-  $("#undoCut").disabled=!info.undo.length;
-  $("#splitClip").disabled=!info.cursor && !playback;
-  $("#splitClip").title=info.cursor && cuts.includes(info.cursor)?"移除此切点，合并左右两段":"在播放头处分割，也可双击时间轴";
-  $("#splitClip span").textContent=info.cursor && cuts.includes(info.cursor)?"合并":"分割";
-  $("#frameCursor").style.left=100*info.cursor/frames+"%";
-  $("#frameBack").disabled=!info.cursor;
-  $("#frameNext").disabled=info.cursor>=frames-1;
-  $("#frameBack").title="前一帧";
-  $("#frameNext").title="后一帧";
-  $("#framePosition").textContent=continuationSeconds(info.cursor)+" 秒 · 选中 "+continuationSeconds(split)+"–"+continuationSeconds(resume)+" 秒";
-}
-function resizeClip(base,side,frame) {
-  const info=continuationInfo, cuts=[...base.cuts], i=base.selected;
-  let a=cuts[i], b=cuts[i+1];
-  if(side==="left") a=Math.max(cuts[i-1]??0,Math.min(b-1,frame));
-  else b=Math.min(cuts[i+2]??info.frames,Math.max(a+1,frame));
-  cuts.splice(i,2,a,b);
-  info.cuts=[...new Set([0,...cuts,info.frames])];
-  info.clips=info.cuts.slice(0,-1).map((lo,j)=>{
-    if(lo===a) return base.clips[i];
-    const old=base.clips[clipAt(base.cuts,lo<a?lo:info.cuts[j+1]-1)];
-    return old===base.clips[i]?structuredClone(info.options.replace):old;
-  });
-  info.selected=info.cuts.indexOf(a);
-  activateClip(info);
-  info.cursor=side==="left"?a:b-1;
-  updateContinuation();
-}
-for(const range of handles.querySelectorAll("input")){
-  range.oninput=()=>{
-    stopFramePlayback();
-    rememberCuts(continuationInfo);
-    resizeClip(continuationInfo.undo.at(-1),range.parentElement.dataset.side,+range.value);
-  };
-}
-let cutDrag=null;
-function boundaryAt(e) {
-  const rect=track.getBoundingClientRect();
-  return (e.clientX-rect.left)*continuationInfo.frames/rect.width;
-}
-handles.onpointerdown=e=>{
-  if(!e.isPrimary || e.button!==0) return;
-  e.preventDefault();
-  stopFramePlayback();
-  const info=continuationInfo,side=e.target.closest("[data-side]")?.dataset.side;
-  const at=boundaryAt(e);
-  cutDrag={id:e.pointerId,side,origin:at,pos:info.cuts[info.selected+Number(side==="right")]};
-  handles.setPointerCapture(e.pointerId);
-  if(!side){
-    const snap=info.cuts.slice(1,-1).find(n=>Math.abs(n-at)*track.clientWidth/info.frames<4);
-    scrubClip(snap??Math.floor(at));
-  }
-};
-handles.onpointermove=e=>{
-  const drag=cutDrag;
-  if(!drag || drag.id!==e.pointerId) return;
-  const at=boundaryAt(e);
-  if(!drag.side) return scrubClip(Math.floor(at));
-  const frame=drag.pos+Math.round(at-drag.origin);
-  if(!drag.base){
-    if(frame===drag.pos) return;
-    rememberCuts(continuationInfo);
-    drag.base=continuationInfo.undo.at(-1);
-  }
-  resizeClip(drag.base,drag.side,frame);
-};
-handles.onlostpointercapture=()=>{cutDrag=null};
-handles.ondblclick=e=>{
-  if(!e.target.closest("[data-side]")) splitClip();
-};
-
-const edgeCount = $("#edgeCount");
-const editTrack = $("#editTrack"), lengthGrip = $("#lengthGrip");
-// Reserve some room to pull outward. As the clip grows, zoom out and
-// progressively consume this space, reaching the far edge at the last stop.
-const runway = 0.15;
-function drawScale(frames) {
-  const scale = $(".frameScale");
-  if (scale.dataset.frames === String(frames)) return;
-  scale.dataset.frames = frames;
-  scale.innerHTML = Array.from({length:7}, (_,i) =>
-    `<span>${Number((i * frames / continuationInfo.fps / 6).toFixed(2))}s</span>`).join("");
-}
-function showEdgePlan({direction, frames, removed, added, total, maxOverlap, renderFrames}) {
-  const stops = continuationInfo.render_stops, max = stops.at(-1);
-  // Hold the scale while moving the segment or trimming its source end.
-  const spans = continuationInfo.spans;
-  const span = spans[direction] = Math.max(total, spans[direction] ?? total + runway * (max - renderFrames));
-  editTrack.classList.toggle("prepend", direction === "before");
-  editTrack.style.setProperty("--film", 100 * total / span + "%");
-  editTrack.style.setProperty("--source", 100 * frames / total + "%");
-  editTrack.style.setProperty("--generated", 100 * added / total + "%");
-  editTrack.classList.toggle("closeGrips", editTrack.clientWidth * added / span < 42);
-  lengthGrip.setAttribute("aria-valuemin", stops.find(n => n >= removed + 1 + (renderFrames-added)));
-  lengthGrip.setAttribute("aria-valuemax", max);
-  lengthGrip.setAttribute("aria-valuenow", renderFrames);
-  lengthGrip.setAttribute("aria-valuetext", continuationDurationLabel(renderFrames));
-  const seconds = n => continuationSeconds(n) + " 秒";
-  $("#extension span").textContent = "新增空白 · " + seconds(added - removed);
-  $("#edgeEquation").innerHTML = `重叠 ${seconds(removed)} ＋ 新增 ${seconds(added - removed)} ＝ 实际接入 ${seconds(added)}<small>生成 ${seconds(renderFrames)}${renderFrames>added ? "，去掉 1 帧重复画面" : ""}</small>`;
-  $("#edgePlan").classList.toggle("prepend", direction === "before");
-  edgeCount.max = maxOverlap;
-  edgeCount.value = removed;
-  const lengths = [frames - removed, removed, added - removed];
-  const labels = ["保留", "替换", "新增"];
-  lengths.forEach((n, i) => {
-    const label = $(".edgeLegend").children[i];
-    label.textContent = labels[i] + " " + continuationSeconds(n) + " 秒";
-    label.title = n + " 帧";
-  });
-  $("#frameSelection span").textContent = "将替换 · " + removed + " 帧";
-}
-function updateFrames(settings) {
-  const { direction, middle, frames, split, resume, removed, maxOverlap } = settings;
-  const before = direction === "before";
-  const edge = !middle;
-  const replacing = direction === "replace";
-  const first = replacing ? continuationInfo.cursor : middle ? split-1 : before ? removed : frames-1-removed;
-  const last = middle ? Math.min(frames-1,resume) : first;
-  const cursor = middle ? split : first;
-  track.classList.toggle("edge",edge);
-  previewSound.hidden = false;
-  editTrack.classList.toggle("edges",edge);
-  lengthGrip.hidden = $("#extension").hidden = $("#generatedSpan").hidden = !edge;
-  drawScale(edge ? settings.total : frames);
-  $("#edgePlan").hidden = edgeCount.disabled = !edge;
-  if (edge) showEdgePlan(settings);
-  track.classList.toggle("clipEdit",replacing);
-  $("#clipTools").hidden=!replacing;
-  timeline.hidden=replacing;
-  $("#frameCursor").hidden=false;
-  handles.hidden = !replacing;
-  $("#cutSummary").hidden = !middle || replacing;
-  if (replacing) {
-    paintCuts(settings);
-  } else {
-    delete $("#framePair").dataset.active;
-    $("#cutSummary").classList.remove("replacing");
-    $("#cutDescription").textContent = middle ?
-      `在第 ${split} 帧和第 ${split + 1} 帧之间插入新片段，保留原片全部画面。` : "";
-    timeline.min = middle ? 1 : before ? 0 : frames - 1 - maxOverlap;
-    timeline.max = !middle && before ? maxOverlap : frames - 1;
-    timeline.value = cursor;
-    timeline.disabled = frames < 2;
-    timeline.setAttribute("aria-label", middle ? "插入位置" : "拖动调整重叠范围");
-    $("#frameBack").disabled = cursor <= +timeline.min;
-    $("#frameNext").disabled = cursor >= +timeline.max;
-    $("#frameBack").title = "前一帧";
-    $("#frameNext").title = "后一帧";
-    const position = middle ? `插入点 · ${continuationSeconds(split)} 秒` :
-      `拖中间平移 · 白色端调重叠 · 紫色端调新增`;
-    $("#framePosition").textContent = position;
-    timeline.setAttribute("aria-valuetext", middle ? position : "重叠 " + removed + " 帧");
-    $("#frameCursor").style.left = 100 * (middle || before ? cursor : cursor + 1) / frames + "%";
-  }
-  const selection = $("#frameSelection");
-  selection.hidden = !removed;
-  selection.style.left = 100 * (middle ? split : before ? 0 : frames - removed) / frames + "%";
-  selection.style.width = 100 * removed / frames + "%";
-  frameVideos.forEach((video, i) => {
-    const index = i ? last : first;
-    video.parentElement.hidden = i===1 && (!middle || replacing);
-    const caption = video.nextElementSibling;
-    caption.hidden=replacing;
-    caption.querySelector("span").textContent = middle ? (i ? "后一帧" : "前一帧") + " · 第 " + (index + 1) + " 帧" :
-      (before ? "补拍结束帧" : "续拍起始帧") + " · 第 " + (index + 1) + " 帧";
-    video.dataset.frame = index;
-  });
-  cancelAnimationFrame(previewRequest);
-  previewRequest = requestAnimationFrame(() => {
-    for (const video of frameVideos) {
-      const time = frameTime(+video.dataset.frame);
-      if (video.readyState && Math.abs(video.currentTime - time) > 0.0001)
-        video.currentTime = time;
-    }
-  });
-}
-function moveFrame(delta) {
-  if (!handles.hidden) {
-    stopFramePlayback();
-    scrubClip(continuationInfo.cursor+delta);
-    return;
-  }
-  timeline.value = +timeline.value + delta;
-  timeline.dispatchEvent(new Event("input", { bubbles: true }));
-}
-$("#frameBack").onclick = () => moveFrame(-1);
-$("#frameNext").onclick = () => moveFrame(1);
-
-const continuationSeconds = frames => String(Number((frames / continuationInfo.fps).toFixed(3)));
-const extendPanel = $("#extendPanel");
-const extendTrigger = name => continuationForm.querySelector(`[data-panel="${name}"]`);
-for (const trigger of continuationForm.querySelectorAll("[data-panel]"))
-  trigger.popoverTargetElement = extendPanel;
-let playback = 0;
-function continuationSettings() {
-  const info = continuationInfo;
-  const { direction, frames, config, installed } = info;
-  const replacing = direction === "replace";
-  const middle = replacing || direction === "middle";
-  const opt = replacing ? info.clips[info.selected] : info.options[direction], hard = opt.engine==="fl2va";
-  const model = modelControls(opt.engine, config, installed);
-  const edge = !middle;
-  const split = replacing ? info.cuts[info.selected] : middle ? info.insertAt : null;
-  const resume = replacing ? info.cuts[info.selected+1] : split;
-  const anchors = hard ? (edge ? 1 : middle ? Number(split>0)+Number(resume<frames) : 0) : 0;
-  const native = opt.native ?? info.lengths[direction];
-  const maxOverlap = Math.min(frames-1,native-anchors-1);
-  const overlap = edge ? Math.min(info.overlaps[direction],maxOverlap) : 0;
-  const start = direction==="before" ? 0 : middle ? split : frames-overlap;
-  const end = middle ? resume : direction==="before" ? overlap : frames;
-  const removed = end-start;
-  const whole=replacing && start===0 && end===frames;
-  const renderFrames = opt.keep ? info.render_stops.find(n=>n>=removed+anchors) || 0 : native;
-  const added = opt.keep ? removed : renderFrames-anchors;
-  return {direction,middle,whole,edge,start,end,opt,hard,frames,overlap,maxOverlap,split,resume,removed,added,
-    total:frames-removed+added,renderFrames,anchors,model};
-}
-
-function stopFramePlayback() {
-  cancelAnimationFrame(playback);
-  playback = 0;
-  if (track.classList.contains("previewing")) {
-    track.classList.remove("previewing");
-    const video = frameVideos[0];
-    video.pause();
-    video.onended = null;
-    if(continuationInfo.direction==="replace"){
-      const {start,end}=continuationSettings();
-      if(continuationDialog.open) scrubClip(Math.max(start,Math.min(end-1,Math.floor(video.currentTime*continuationInfo.fps))));
-    } else if (video.readyState) video.currentTime = frameTime(+video.dataset.frame);
-    video.nextElementSibling.hidden = continuationInfo.direction==="replace";
-    frameVideos[1].parentElement.hidden=continuationInfo.direction!=="middle";
-  }
-  const button = $("#framePlay");
-  button.innerHTML = icon("play");
-  button.title = "播放原片";
-  button.setAttribute("aria-label", button.title);
-}
-function seekFrame(value) {
-  timeline.value = value;
-  const info = continuationInfo, cursor = Number(timeline.value);
-  if (info.direction === "middle") info.insertAt = cursor;
-  else info.overlaps[info.direction] = info.direction === "before" ? cursor : info.frames - 1 - cursor;
-  updateContinuation();
-}
-function setOverlap(n) {
-  stopFramePlayback();
-  seekFrame(continuationInfo.direction === "before" ? n : continuationInfo.frames - 1 - n);
-}
-edgeCount.oninput = () => {
-  if (edgeCount.value !== "" && edgeCount.validity.valid) setOverlap(+edgeCount.value);
-};
-edgeCount.onblur = () => setOverlap(Math.round(+edgeCount.value || 0));
-edgeCount.onkeydown = e => {
-  if (e.key === "Enter") { e.preventDefault(); edgeCount.blur(); }
-};
-// Measure from the retained end, mirroring the same geometry for head edits.
-function edgeFraction(e) {
-  const box = editTrack.getBoundingClientRect();
-  const x = (e.clientX - box.left) / box.width;
-  return continuationInfo.direction === "before" ? 1 - x : x;
-}
-let edgeDrag = null;
-const seamGrip = $("#frameCursor"), blank = $("#extension");
-seamGrip.title = "按生成档位调整重叠，固定新增时长。拖动中间可逐帧平移";
-function nearestStop(target, min, max = Infinity) {
-  return continuationInfo.render_stops.filter(n => n >= min && n <= max)
-    .reduce((best, n) => Math.abs(n - target) < Math.abs(best - target) ? n : best);
-}
-function dragLength(target, span) {
-  const info = continuationInfo, dir = info.direction;
-  const next = nearestStop(target, info.overlaps[dir] + 1 + continuationSettings().anchors);
-  if (next === info.lengths[dir]) return;
-  info.lengths[dir] = next;
-  info.spans[dir] = span?.(next);
-  updateContinuation();
-}
-function beginEdgeDrag(e, kind) {
-  if (!track.classList.contains("edge") || !e.isPrimary || e.button !== 0 || edgeDrag) return;
-  e.preventDefault();
-  stopFramePlayback();
-  const info = continuationInfo;
-  const {direction, frames, removed, renderFrames, total} = continuationSettings();
-  const span = info.spans[direction], max = info.render_stops.at(-1);
-  // Only the outer grip zooms continuously. Invert that zoom during dragging
-  // so the end follows the pointer, even after a previous move or trim.
-  const zoom = max === renderFrames ? 1 - runway :
-    Math.max(0, Math.min(.95, 1 - (span - total) / (max - renderFrames)));
-  edgeDrag = {id:e.pointerId, kind, origin:edgeFraction(e), span, zoom, frames,
-    removed, renderFrames, total, direction};
-  (kind === "outer" ? lengthGrip : timeline).focus({preventScroll:true});
-  editTrack.classList.toggle("moving", kind === "move");
-  editTrack.setPointerCapture(e.pointerId);
-}
-seamGrip.onpointerdown = e => beginEdgeDrag(e, "inner");
-lengthGrip.onpointerdown = e => beginEdgeDrag(e, "outer");
-blank.onpointerdown = $("#frameSelection").onpointerdown = e => beginEdgeDrag(e, "move");
-timeline.onpointerdown = e => {
-  if (!track.classList.contains("edge") || !e.isPrimary || e.button !== 0) return;
-  const info = continuationInfo;
-  const boundary = Math.round(edgeFraction(e) * info.spans[info.direction]);
-  // The hatched replacement and the blank extension belong to one segment.
-  if (boundary >= info.frames - info.overlaps[info.direction]) return beginEdgeDrag(e, "move");
-  e.preventDefault();
-  setOverlap(info.frames - boundary);
-  beginEdgeDrag(e, "move");
-};
-editTrack.onlostpointercapture = e => {
-  if (edgeDrag?.id !== e.pointerId) return;
-  edgeDrag = null;
-  editTrack.classList.remove("moving");
-};
-editTrack.onpointermove = e => {
-  if (edgeDrag?.id !== e.pointerId) return;
-  const {kind, origin, span, zoom, frames, removed, renderFrames, total, direction} = edgeDrag;
-  const info = continuationInfo;
-  if (direction !== info.direction) return;
-  const delta = edgeFraction(e) - origin;
-  const shift = Math.round(delta * span);
-  if (kind === "move") {
-    // Translate both boundaries by the same number of frames.
-    const overlap = Math.max(0, Math.min(frames - 1, renderFrames - 1 - continuationSettings().anchors, removed - shift));
-    const remaining = info.render_stops.at(-1) - renderFrames;
-    info.spans[direction] = Math.max(span, total + removed - overlap + .05 * remaining);
-    if (overlap !== info.overlaps[direction]) setOverlap(overlap);
-  } else if (kind === "inner") {
-    // The far end stays fixed. Every extra overlap frame lengthens the render.
-    const base = renderFrames - removed;
-    const next = nearestStop(renderFrames - shift, base, base + frames - 1);
-    if (next === info.lengths[direction]) return;
-    info.overlaps[direction] = next - base;
-    info.lengths[direction] = next;
-    updateContinuation();
-  } else {
-    // A trim at maximum zoom can leave the outer grip flush with the edge.
-    // Continue scaling when the captured pointer travels beyond the track.
-    const position = Math.max(0, total / span + delta);
-    const x = Math.min(1, position);
-    const change = (x * span - total) / (1 - x * zoom) + (position - x) * span;
-    dragLength(renderFrames + change, next => span + zoom * (next - renderFrames));
-  }
-};
-window.addEventListener("resize", () => {
-  if (continuationDialog.open && editTrack.classList.contains("edges"))
-    showEdgePlan(continuationSettings());
+const editStory = $("#continuationPrompt");
+let editRange = null,
+  editMentionPending = false;
+document.addEventListener("selectionchange", () => {
+  const sel = getSelection();
+  if (sel.rangeCount && editStory.contains(sel.anchorNode)) editRange = sel.getRangeAt(0).cloneRange();
 });
-lengthGrip.onkeydown = e => {
-  const info = continuationInfo, stops = info.render_stops;
-  const i = stops.indexOf(info.lengths[info.direction]);
-  const sign = info.direction === "before" ? -1 : 1;
-  const index = {Home:0, End:stops.length - 1, ArrowLeft:i - sign, ArrowRight:i + sign,
-    ArrowUp:i + 1, ArrowDown:i - 1}[e.key];
-  if (index === undefined) return;
-  e.preventDefault();
-  e.stopPropagation();
-  stopFramePlayback();
-  dragLength(stops[Math.max(0, Math.min(stops.length - 1, index))]);
-};
-$("#framePlay").onclick = () => {
-  if (playback) return stopFramePlayback();
-  const {middle, frames, direction,start,end} = continuationSettings();
-  const button = $("#framePlay");
-  button.innerHTML = icon("pause");
-  button.title = middle ? "暂停" : "停止预览并返回衔接帧";
-  button.setAttribute("aria-label", button.title);
-  // Preview the original independently of the chosen splice boundary.
-  {
-    const video = frameVideos[0];
-    cancelAnimationFrame(previewRequest);
-    track.classList.add("previewing");
-    video.nextElementSibling.hidden = true;
-    video.currentTime = direction==="replace" ? frameTime(continuationInfo.cursor<end-1?continuationInfo.cursor:start) : 0;
-    if(direction==="replace") $("#splitClip").disabled=false;
-    if(middle) frameVideos[1].parentElement.hidden=true;
-    video.onended = stopFramePlayback;
-    const follow = () => {
-      if(direction==="replace" && video.currentTime*continuationInfo.fps>=end) return stopFramePlayback();
-      track.style.setProperty("--playhead", 100 * video.currentTime * continuationInfo.fps / frames + "%");
-      playback = requestAnimationFrame(follow);
-    };
-    follow();
-    video.play().catch(() => { if (video.paused && video.onended) stopFramePlayback(); });
-    return;
-  }
-};
-
-function lengthChange(delta) {
-  if (!delta) return "时长不变";
-  return (delta > 0 ? "延长 " : "缩短 ") + continuationSeconds(Math.abs(delta)) + " 秒";
-}
-function continuationDurationLabel(frames) {
-  return `${frames} 帧 · ${continuationSeconds(frames)} 秒`;
-}
-function durationBreakdown({anchors, added, removed, total, renderFrames}) {
-  if(!renderFrames) return "请拖短选段或在播放头处分割。";
-  const excess = renderFrames-added-anchors;
-  const trim = (anchors ? `去除 ${anchors} 个重复衔接帧，` : "") + (excess>0 ? `裁去末尾 ${excess} 帧，` : "");
-  const replaced = removed ? `替换原片 ${removed} 帧，` : "";
-  return `${trim}实际接入 ${continuationDurationLabel(added)}。${replaced}成片 ${continuationSeconds(total)} 秒（${lengthChange(added - removed)}）。全程原速。`;
-}
-function updateContinuation() {
-  const info = continuationInfo;
-  const settings = continuationSettings();
-  const {direction, renderFrames, model} = settings;
-  updateFrames(settings);
-  for (const b of all("#continuation [data-direction]"))
-    b.setAttribute("aria-pressed", String(b.dataset.direction === direction));
-  $("#continuationPrompt").placeholder = {
-    after: "描述接下来发生的画面和动作，留空自动衔接…",
-    before: "描述原片开始前发生的画面，留空自动衔接…",
-    replace: "描述选中片段要修改的内容，输入 @ 引用素材…",
-    middle: "描述两帧之间的画面和动作，留空自动衔接…",
-  }[direction];
-  const submit = continuationForm.querySelector('[type=submit]');
-  submit.textContent = {whole:"生成编辑 ↑",after:"生成续拍 ↑", before:"生成补拍 ↑", replace:"编辑选段 ↑", middle:"生成插入段 ↑"}[direction];
-  const engine = settings.opt.engine.toUpperCase();
-  paintEdit(settings);
-  const issue = info.installed.missing.length ? "缺少公共组件，请检查安装" :
-    !model.family ? `编辑需要 ${engine}，请先安装兼容模型` :
-    !settings.hard && settings.removed>info.max_render_frames ? "选段过长，请拖短边界或在播放头处分割" :
-    !renderFrames ? "选区超过等长生成上限，请缩短选区或选择自定义时长" : info.busy ? "正在上传参考素材…" : "";
-  submit.disabled = !!issue || info.submitting;
-  const error = $("#continuationError");
-  error.textContent = issue;
-  error.hidden = !issue;
-  const label = model.family ? precisionLabel(model.family, model.fidelity) + " · " + speeds[model.speed] : "缺少模型";
-  renderGenerationControls($("#extendSize"), extendTrigger("duration"), extendTrigger("quality"), {
-    size: "智能 · 跟随原片", locked: true, duration: settings.opt.keep ? "保持时长 · "+continuationSeconds(settings.removed)+" 秒" : "生成 " + continuationSeconds(renderFrames) + " 秒",
-    model: label, title: engine + " · " + label,
+function editMarkup(text) {
+  const s = continuationInfo;
+  return esc(text).replace(/@(?:图|视频|音频|帧)\d+/g, (tag) => {
+    if (tag.startsWith("@帧")) {
+      const i = Number(tag.slice(2)) - 1,
+        m = s.marks.get(i);
+      return m
+        ? '<span class="refChip" contenteditable="false" data-time="' +
+            i +
+            '"><img src="' +
+            m.image +
+            '">' +
+            tag +
+            "</span>"
+        : tag;
+    }
+    const a = asset(s.opt.bindings[tag]);
+    return a ? chipHTML({ ...a, tag }) : tag;
   });
-  updateLengthSummary(settings);
 }
-function updateLengthSummary(settings) {
-  const {renderFrames, total, added, removed} = settings;
-  extendTrigger("duration").title = continuationDurationLabel(renderFrames) + " · " + durationBreakdown(settings);
-  $("#continuationRange").textContent = `成片 ${continuationSeconds(total)} 秒 · ${lengthChange(added - removed)}`;
-}
-
-function positionExtendPanel() {
-  if (!extendPanel.matches(":popover-open")) return;
-  const trigger = extendTrigger(extendPanel.dataset.panel).getBoundingClientRect();
-  const margin = 10;
-  const above = trigger.top - margin, below = innerHeight - trigger.bottom - margin;
-  const up = above >= below;
-  extendPanel.style.maxHeight = Math.max(100, (up ? above : below) - margin) + "px";
-  extendPanel.style.left = Math.max(margin, Math.min(trigger.left,
-    innerWidth - extendPanel.offsetWidth - margin)) + "px";
-  extendPanel.style.top = (up ? trigger.top - margin - extendPanel.offsetHeight : trigger.bottom + margin) + "px";
-}
-window.addEventListener("resize", positionExtendPanel);
-continuationDialog.addEventListener("scroll", positionExtendPanel);
-extendPanel.addEventListener("toggle", () => {
-  if (!extendPanel.matches(":popover-open")) extendPanel.replaceChildren();
-  for (const b of all("#continuation [data-panel]"))
-    b.setAttribute("aria-expanded", String(extendPanel.matches(":popover-open") && b.dataset.panel === extendPanel.dataset.panel));
+Object.defineProperty(editStory, "value", {
+  get() {
+    const s = continuationInfo;
+    const nodes = PromptImageReferenceDocument.fromEditableDom(editStory, (node) => {
+      if (node.dataset.ref) return { type: "image_reference", imageItemId: node.dataset.ref };
+      if (node.dataset.time !== undefined)
+        return { type: "image_reference", imageItemId: "frame:" + node.dataset.time };
+    });
+    return nodes
+      .map((n) =>
+        n.type === "text"
+          ? n.text
+          : n.imageItemId.startsWith("frame:")
+            ? frameTag(+n.imageItemId.slice(6))
+            : editTag(s.opt, n.imageItemId),
+      )
+      .join("")
+      .replace(/\u00a0/g, " ");
+  },
+  set(text) {
+    editStory.innerHTML = editMarkup(text);
+    editRange = null;
+    editMentionPending = false;
+  },
 });
-function openExtendPanel(name) {
-  stopFramePlayback();
-  const settings = continuationSettings();
-  const {model, renderFrames} = settings;
-  const info = continuationInfo;
-  const titles = {assets:"参考素材",quality:"推理质量", duration:"原生生成时长", settings:"生成设置"};
-  let body;
-  if (name === "quality") body = qualityPanel(model);
-  else if (name === "duration") {
-    const choices = info.render_stops;
-    const ticks = [5, 73, 124, 243, 362, choices.at(-1)].filter(n => choices.includes(n));
-    body = (!settings.hard && (settings.whole || settings.direction==="replace") ? '<label><input type="checkbox" id="keepLength" '+(settings.opt.keep?'checked':'')+'> 保持选区原时长 · 拖动下方滑块可自定义</label>' : '') + durationControl("extendDuration", titles.duration, 0, choices.length - 1,
-      renderFrames ? choices.indexOf(renderFrames) : choices.length-1, renderFrames ? continuationDurationLabel(renderFrames) : "超出等长上限", ticks, secondsLabel) +
-      `<small id="durationBreakdown" aria-live="polite">${durationBreakdown(settings)}</small>`;
-  } else {
-    body = `<label>随机种子<input id="extendSeed" type="number" min="0" max="2147483647" step="1" placeholder="留空随机" value="${esc(info.seed)}"></label>
-      <small>画幅跟随原片 · ${info.width} × ${info.height}</small>
-      <small>声音 · ${$("#editSound [aria-pressed=true]").textContent}</small>`;
+function insertAtomic(tag) {
+  const range =
+    editRange && editStory.contains(editRange.commonAncestorContainer)
+      ? editRange
+      : document.createRange();
+  if (range !== editRange) {
+    range.selectNodeContents(editStory);
+    range.collapse(false);
   }
-  extendPanel.dataset.panel = name;
-  extendPanel.innerHTML = `<div class="bar"><h2>${titles[name]}</h2><span class="grow"></span><button type="button" data-dismiss aria-label="收起">${icon("x")}</button></div>` + body;
-  if (name === "quality") syncQualityChoices(extendPanel, model);
-  if (name === "duration") paintRange($("#extendDuration"));
-  if (!extendPanel.matches(":popover-open")) extendPanel.showPopover({source: extendTrigger(name)});
-  extendPanel.scrollTop = 0;
-  positionExtendPanel();
+  if (
+    editMentionPending &&
+    range.startContainer.nodeType === 3 &&
+    range.startContainer.data[range.startOffset - 1] === "@"
+  )
+    range.setStart(range.startContainer, range.startOffset - 1);
+  editMentionPending = false;
+  editStory.focus();
+  const sel = getSelection();
+  sel.removeAllRanges();
+  sel.addRange(range);
+  document.execCommand("insertHTML", false, editMarkup(tag) + "&#32;");
+  continuationInfo.opt.text = editStory.value;
 }
-function selectRenderStop(index) {
-  const info = continuationInfo, choices = info.render_stops;
-  const i = Math.max(0, Math.min(choices.length - 1, index));
-  const opt=continuationSettings().opt;
-  opt.keep=false;
-  if ($("#keepLength")) $("#keepLength").checked=false;
-  if(info.direction==="replace") opt.native=choices[i];
-  else info.lengths[info.direction] = choices[i];
-  delete info.spans[info.direction];
-  const slider = $("#extendDuration"), text = continuationDurationLabel(choices[i]);
-  slider.value = i;
-  slider.setAttribute("aria-valuetext", text);
-  extendPanel.querySelector("output").textContent = text;
-  const settings = continuationSettings();
-  const clamped = settings.edge && info.overlaps[info.direction] !== settings.overlap;
-  if (clamped) info.overlaps[info.direction] = settings.overlap;
-  $("#durationBreakdown").textContent = (clamped ? "重叠已缩至 " + settings.overlap + " 帧，至少保留一帧新增画面。" : "") + durationBreakdown(settings);
-  paintRange(slider);
-  updateContinuation();
+editStory.onpaste = (e) => {
+  if (e.clipboardData.files.length) return;
+  e.preventDefault();
+  document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
+};
+$("#editUpload").onclick = () => {
+  openDrawer("assets");
+  $("#files").click();
+};
+
+function editTag(opt, id) {
+  return Object.keys(opt.bindings).find((t) => opt.bindings[t] === id) || asset(id)?.tag || "素材缺失";
 }
-const editLabels={whole:"整段编辑",before:"片头补拍",middle:"中间插入",replace:"局部编辑",after:"片尾续拍"};
-const editStory=$("#continuationPrompt");
-function editTag(opt,id) {
-  return Object.keys(opt.bindings).find(t=>opt.bindings[t]===id) || asset(id)?.tag || "素材缺失";
-}
-function addReference(opt,id) {
+function addReference(opt, id) {
   if (opt.refs.includes(id)) return;
-  const a=asset(id);
-  let tag=a.tag;
-  while (opt.bindings[tag] && opt.bindings[tag]!==id)
-    tag=tag.replace(/\d+$/,n=>String(Number(n)+1));
-  opt.bindings[tag]=id;
+  const a = asset(id);
+  let tag = a.tag;
+  while (opt.bindings[tag] && opt.bindings[tag] !== id)
+    tag = tag.replace(/\d+$/, (n) => String(Number(n) + 1));
+  opt.bindings[tag] = id;
   opt.refs.push(id);
 }
-function paintEdit(s) {
-  const {opt,hard,start,end,frames,whole,added,removed}=s;
-  for(const [id,value] of Object.entries({editEngine:opt.engine,editSound:opt.sound,extendSide:opt.side})){
-    for(const b of all("#"+id+" [data-option]")) b.setAttribute("aria-pressed",String(b.dataset.option===value));
-  }
-  const automatic=whole?opt.wholeAnchor:opt.auto;
-  $("#autoAnchor").checked=automatic;
-  $("#anchorOption").hidden=hard;
-  $("#extendSide").hidden=!whole || hard || added<=removed;
-  const guides=[];
-  if (hard || automatic) {
-    if ((!hard && !s.edge) || start>0 || whole) guides.push(["首帧",Math.max(0,start-1)]);
-    if ((!hard && !s.edge) || end<frames || whole) guides.push(["尾帧",Math.min(frames-1,end)]);
-  }
-  if(!hard && automatic && s.edge){
-    if(s.direction==="before"){
-      if(end) guides.unshift(["原片参考",0]);
-      else guides.push(["运动参考",Math.min(1,frames-1)]);
-    } else if(start<frames) guides.push(["原片参考",frames-1]);
-    else guides.unshift(["运动参考",Math.max(0,frames-2)]);
-  }
-  const auto=$("#autoRefs");
-  while(auto.children.length>guides.length) auto.lastChild.remove();
-  guides.forEach(([label,index],i)=>{
-    let tile=auto.children[i];
-    if (!tile) {
-      tile=document.createElement("span");
-      tile.innerHTML='<video muted playsinline preload="auto"></video>';
-      auto.append(tile);
-    }
-    const v=tile.firstChild, url="/files/output/"+encodeURIComponent(continuationInfo.source);
-    if (v.getAttribute("src")!==url) v.src=url;
-    if (+v.dataset.index!==index || !v.readyState) {
-      v.dataset.index=index;
-      v.onloadedmetadata=()=>{v.currentTime=frameTime(+v.dataset.index)};
-      if(v.readyState) v.onloadedmetadata();
-    }
-    tile.title=label+" · 第 "+(index+1)+" 帧";
-    v.setAttribute("aria-label",tile.title);
-  });
-  const row=$("#editRefs");
-  row.hidden=hard;
-  const html=referenceTiles(opt.refs,id=>esc(editTag(opt,id)),"editMention");
-  if(row.dataset.html!==html){row.innerHTML=html;row.dataset.html=html}
-}
 function insertEditTag(id) {
-  const {opt}=continuationSettings();
-  addReference(opt,id);
-  const pos=editStory.selectionStart;
-  editStory.setRangeText(editTag(opt,id)+" ",pos-Number(editStory.value[pos-1]==="@"),editStory.selectionEnd,"end");
-  if(extendPanel.matches(":popover-open")) extendPanel.hidePopover();
-  opt.text=editStory.value;
-  editStory.focus();
+  const { opt } = continuationSettings();
+  addReference(opt, id);
+  insertAtomic(editTag(opt, id));
   updateContinuation();
 }
-continuationForm.addEventListener("click",e=>{
-  const b=e.target.closest("[data-option]");
-  if(!b || b.getAttribute("aria-pressed")==="true") return;
-  b.parentElement.value=b.dataset.option;
-  b.parentElement.dispatchEvent(new Event("change",{bubbles:true}));
-});
-continuationForm.addEventListener("change",e=>{
-  const s=continuationSettings(),o=s.opt,t=e.target;
-  if(t.id==="editEngine"){
-    if(s.whole || s.direction==="replace"){
-      if(t.value==="fl2va"){
-        o.savedKeep=o.keep;
-        if(o.keep) o.native=nearestStop(s.removed+Number(s.start>0)+Number(s.end<s.frames),5);
-        o.keep=false;
-      } else o.keep=o.savedKeep??true;
-    }
-    o.engine=t.value;
-    if(s.edge) continuationInfo.overlaps[s.direction]=Math.min(s.overlap,continuationSettings().maxOverlap);
-    delete continuationInfo.spans[s.direction];
-  } else if(t.id==="autoAnchor") o[s.whole?"wholeAnchor":"auto"]=t.checked;
-  else if(t.id==="editSound") o.sound=t.value;
-  else if(t.id==="extendSide") o.side=t.value;
-  else if(t.id==="keepLength") {
-    if(!t.checked && s.renderFrames) o.native=s.renderFrames;
-    o.keep=t.checked;
-    openExtendPanel("duration");
-  } else return;
-  stopFramePlayback();
-  updateContinuation();
-});
-continuationForm.addEventListener("click",e=>{
-  const b=e.target.closest("button");
-  if(!b) return;
-  const d=b.dataset;
-  if(d.do==="assets"){stopFramePlayback();openDrawer("assets")}
-  if(d.do==="editMention" && !asset(d.id)){changeEditReference(continuationSettings().opt,d.id);updateContinuation()}
-});
-editStory.addEventListener("input",e=>{
-  if(e.data==="@" && !continuationSettings().hard){stopFramePlayback();openDrawer("assets")}
-});
 async function uploadEdit(files) {
-  const info=continuationInfo,{opt,hard}=continuationSettings();
-  if(!files.length || hard || info.busy) return;
-  info.busy=true;
+  const info = continuationInfo,
+    { opt, hard } = continuationSettings();
+  if (!files.length || hard || info.busy) return;
+  info.busy = true;
   updateContinuation();
   let error;
   try {
-    const old=replacing;
-    for(const a of await upload(Array.from(files),false)){
-      if(old) changeEditReference(opt,old,a.id);
-      else addReference(opt,a.id);
+    const old = replacing;
+    for (const a of await upload(Array.from(files), false)) {
+      if (old) changeEditReference(opt, old, a.id);
+      else addReference(opt, a.id);
     }
-    if(old && editingAssets()) closeDrawer();
-  } catch(e){error=e.message}
-  finally {info.busy=false}
-  if(info!==continuationInfo || !continuationDialog.open) return;
-  if(extendPanel.matches(":popover-open")) extendPanel.hidePopover();
-  updateContinuation();
-  if(editingAssets()) drawDrawer();
-  if(error){$("#continuationError").hidden=false;$("#continuationError").textContent=error}
-}
-continuationDialog.addEventListener("close",()=>$("#autoRefs").replaceChildren());
+    if (old && editingAssets()) closeDrawer();
+  } catch (e) {
+    error = e.message;
+  } finally {
+    info.busy = false;
+  }
+  if (info !== continuationInfo || !continuationDialog.open) return;
 
+  updateContinuation();
+  if (editingAssets()) drawDrawer();
+  if (error) {
+    $("#continuationError").hidden = false;
+    $("#continuationError").textContent = error;
+  }
+}
 function legacyDurationChanged(p) {
   if (p.edit_version) return false;
   if (p.reference_frames > 1) return true;
-  const removed = p.split_frame ? (p.resume_frame ?? p.split_frame) - p.split_frame : (p.overlap_frames || 0);
+  const removed = p.split_frame
+    ? (p.resume_frame ?? p.split_frame) - p.split_frame
+    : p.overlap_frames || 0;
   const anchors = p.split_frame ? 2 : Number(p.reference_frames === 1);
   return p.source_frames - removed + p.frames - anchors !== p.total_frames;
 }
 
-const timelineDrafts=new Map();
+// The timeline owns cuts and per-action documents. Asset IDs survive renames.
+const editSessions = new Map();
+let openEpoch = 0;
+window.refreshIcons = (root) =>
+  root.querySelectorAll("[data-lucide]").forEach((el) => {
+    const name = el.dataset.lucide;
+    el.outerHTML = icon(name === "film" ? "video" : name);
+  });
+const emptyEdit = () => ({ text: "", refs: [], bindings: {}, frames: [] });
+function continuationSettings() {
+  return { opt: continuationInfo.opt, hard: false };
+}
+function editError(message) {
+  const el = $("#continuationError");
+  el.hidden = !message;
+  el.textContent = message || "";
+}
+function frameTag(i) {
+  return "@帧" + (i + 1);
+}
+function usedMarks(s) {
+  const p = s.plan;
+  return [...s.marks]
+    .filter(
+      ([i, m]) =>
+        s.opt.frames.includes(i) ||
+        (m.marked && s.index.frames[i] >= p.markStart && s.index.frames[i] < p.markEnd),
+    )
+    .sort(([a], [b]) =>
+      s.opt.frames.includes(a)
+        ? s.opt.frames.includes(b)
+          ? s.opt.frames.indexOf(a) - s.opt.frames.indexOf(b)
+          : -1
+        : s.opt.frames.includes(b)
+          ? 1
+          : a - b,
+    );
+}
+function captureMark(s, explicit = false) {
+  const e = s.editor,
+    i = s.frame;
+  if (!e || e.closed || e.busy || e.drag) return;
+  e.smartTextSession?.finish(false);
+  e.smartDrawing?.commit?.();
+  const state = ImageLayerEditor.captureDraft(e);
+  if (!state) return;
+  s.tool = state.tool;
+  const marked = state.doc.layers.some((l) => l.kind === "annotation" && l.visible !== false);
+  const old = s.marks.get(i);
+  if (marked || explicit || old?.explicit) {
+    const image = e.workspace.composite().toDataURL("image/png");
+    s.marks.set(i, {
+      state,
+      marked,
+      explicit: explicit || old?.explicit,
+      base: e.edit.base_url,
+      image,
+      id: old?.image === image ? old.id : null,
+    });
+  } else s.marks.delete(i);
+}
+function alignMark(s) {
+  const v = $("#framePair .focused video"),
+    e = s.editor;
+  if (!v || !e) return;
+  const r = v.getBoundingClientRect(),
+    box = $("#editSurface").getBoundingClientRect();
+  const k = Math.min(r.width / v.videoWidth, r.height / v.videoHeight),
+    w = v.videoWidth * k,
+    h = v.videoHeight * k;
+  Object.assign(e.dialog.style, {
+    left: "0",
+    top: r.top - box.top + (r.height - h) / 2 + "px",
+    width: box.width + "px",
+    height: h + "px",
+  });
+  for (const [key, value] of Object.entries({
+    "canvas-editor-image-left": r.left - box.left + (r.width - w) / 2,
+    "canvas-editor-image-width": w,
+    "canvas-editor-image-height": h,
+    "timeline-tools-top": (h - r.height) / 2 - 66,
+    "timeline-tools-left": box.width / 2,
+  }))
+    e.dialog.style.setProperty("--" + key, value + "px");
+}
+function dropMark(s, save = true) {
+  clearTimeout(s.timer);
+  s.epoch++;
+  if (save) captureMark(s);
+  if (s.editor) ImageLayerEditor.disposeReference(s.editor);
+  s.editor = null;
+  s.frame = null;
+  $("#markLayer").replaceChildren();
+}
+function syncMark(s) {
+  if (s !== continuationInfo || !s.plan || !continuationDialog.open) return;
+  const v = $("#framePair .focused video"),
+    i = s.index.frames.indexOf(s.plan.cursor);
+  const ready =
+    i >= 0 &&
+    !s.playing &&
+    !s.dragging &&
+    v?.readyState >= 2 &&
+    !v.seeking &&
+    +v.dataset.frame === i &&
+    CanvasVideoTimeline.frameAt(s.index.frames, Math.round(v.currentTime * 1e6)) === i;
+  const layer = $("#markLayer");
+  layer.classList.toggle("waiting", !ready || s.frame !== i);
+  $("#citeFrame").disabled = !ready || !s.editor || s.frame !== i;
+  $("#clearFrame").disabled = !s.marks.has(i);
+  clearTimeout(s.timer);
+  if (!ready) {
+    s.epoch++;
+    return;
+  }
+  if (s.editor && s.frame === i) {
+    s.epoch++;
+    alignMark(s);
+    return;
+  }
+  const epoch = ++s.epoch;
+  s.timer = setTimeout(async () => {
+    const mount = document.createElement("div"),
+      saved = s.marks.get(i);
+    try {
+      let url = saved?.base;
+      if (!url) {
+        const c = document.createElement("canvas");
+        c.width = v.videoWidth;
+        c.height = v.videoHeight;
+        c.getContext("2d").drawImage(v, 0, 0);
+        url = c.toDataURL("image/png");
+      }
+      const focus = document.activeElement;
+      const editor = await ImageLayerEditor.open({
+        url,
+        draft: saved?.state,
+        toolProfile: "manual-edit",
+        container: mount,
+        canvasInline: true,
+        sourceOnCanvas: true,
+        originView: "canvas",
+        onEscape: () => {},
+        onApply: () => false,
+        beforeReferenceMount: () => {
+          if (epoch !== s.epoch) return false;
+          layer.append(mount);
+          return true;
+        },
+        onReferenceChange: () =>
+          queueMicrotask(() => {
+            if (s.editor?.dialog.parentElement === mount && !s.capturing) {
+              s.capturing = true;
+              try {
+                captureMark(s);
+                paintMarks(s);
+              } finally {
+                s.capturing = false;
+              }
+            }
+          }),
+      });
+      if (epoch !== s.epoch || !editor) {
+        if (editor) ImageLayerEditor.disposeReference(editor);
+        mount.remove();
+        return;
+      }
+      captureMark(s);
+      if (s.editor) {
+        const old = s.editor.dialog.parentElement;
+        ImageLayerEditor.disposeReference(s.editor);
+        old.remove();
+      }
+      s.editor = editor;
+      s.frame = i;
+      editor.dialog.classList.add("timeline-annotation");
+      alignMark(s);
+      ImageLayerEditor.fitReferenceViewport(editor);
+      if (!saved && s.tool && editor.tool !== s.tool)
+        editor.dialog.querySelector('[data-tool="' + s.tool + '"]')?.click();
+      layer.classList.remove("waiting");
+      $("#citeFrame").disabled = false;
+      if (focus?.isConnected && document.activeElement === editor.canvas)
+        focus.focus({ preventScroll: true });
+      paintMarks(s);
+    } catch (err) {
+      mount.remove();
+      if (epoch === s.epoch) editError("标注加载失败 · " + err.message);
+    }
+  }, 70);
+}
+function paintMarks(s) {
+  if (!s.plan || s !== continuationInfo || !$("#frameTrack")) return;
+  const list = usedMarks(s);
+  for (const figure of all("#framePair figure")) {
+    const i = Number(figure.querySelector("video").dataset.frame),
+      m = s.marks.get(i);
+    let img = figure.querySelector(".otherMark");
+    if (!m?.marked || figure.hidden || figure.classList.contains("focused") || s.playing || s.dragging) {
+      img?.remove();
+      continue;
+    }
+    if (!img) {
+      img = new Image();
+      img.className = "otherMark";
+      figure.append(img);
+    }
+    if (img.src !== m.image) img.src = m.image;
+  }
+  all(".ai-hover-frame").forEach((x) => x.remove());
+  $("#frameRefs").replaceChildren();
+  all("#frameTrack [data-ai-time]").forEach((b) => b.remove());
+  for (const [i, m] of s.marks) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.aiTime = i;
+    b.textContent = "◆";
+    b.title = frameTag(i);
+    b.style.left = (100 * s.index.frames[i]) / s.index.duration + "%";
+    b.onpointerdown = (e) => e.stopPropagation();
+    b.onclick = () => s.timeline.seek(s.index.frames[i]);
+    $("#frameTrack").append(b);
+  }
+  for (const [i, m] of list) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "frameRef";
+    b.innerHTML = '<img alt=""><span>' + frameTag(i) + '</span><span aria-label="移除">×</span>';
+    b.firstChild.src = m.image;
+    b.onmouseenter = () => {
+      const img = new Image();
+      img.className = "ai-hover-frame";
+      img.src = m.image;
+      $("#framePair .focused").append(img);
+      $("#markLayer").classList.add("waiting");
+    };
+    b.onmouseleave = () => {
+      all(".ai-hover-frame").forEach((x) => x.remove());
+      syncMark(s);
+    };
+    b.onclick = (e) => {
+      b.onmouseleave();
+      if (e.target === b.lastChild) forgetFrame(s, i);
+      else cite(s, i);
+    };
+    $("#frameRefs").append(b);
+  }
+  $("#clearFrame").disabled = !s.marks.has(s.index.frames.indexOf(s.plan.cursor));
+  routeEdit(s);
+}
+function forgetFrame(s, i) {
+  if (s.frame === i) dropMark(s, false);
+  else s.epoch++;
+  s.marks.delete(i);
+  const t = s.draft.timeline;
+  for (const opt of [
+    s.opt,
+    ...[...t.clips, ...Object.values(t.options), ...t.undo.flatMap((x) => x.clips)]
+      .map((c) => c.doc[0])
+      .filter(Boolean),
+  ]) {
+    opt.frames = (opt.frames || []).filter((n) => n !== i);
+    opt.text = opt.text.replace(/@帧(\d+)/g, (tag, n) => (+n === i + 1 ? "" : tag));
+  }
+  editStory.value = s.opt.text;
+  updateContinuation();
+}
+function cite(s, i) {
+  if (!s.opt.frames.includes(i)) s.opt.frames.push(i);
+  insertAtomic(frameTag(i));
+  s.opt.text = editStory.value;
+  editStory.focus();
+  paintMarks(s);
+}
+$("#citeFrame").onclick = () => {
+  const s = continuationInfo;
+  captureMark(s, true);
+  cite(s, s.frame);
+};
+$("#clearFrame").onclick = () => {
+  const s = continuationInfo;
+  forgetFrame(s, s.index.frames.indexOf(s.plan.cursor));
+};
+function choices(el, items, value) {
+  const html = items
+    .map(([id, label]) => '<option value="' + esc(id) + '">' + esc(label) + "</option>")
+    .join("");
+  if (el.innerHTML !== html) el.innerHTML = html;
+  el.value = value;
+}
+function routeEdit(s) {
+  const p = s.plan,
+    marks = usedMarks(s),
+    extra = marks.length + s.opt.refs.length;
+  const hard =
+    p.reference === "image" &&
+    !extra &&
+    $("#engineChoice").value !== "soft" &&
+    families("fl2va", s.installed).length;
+  const key = hard ? "fl2va" : "ref2va",
+    m = modelControls(key, s.config, s.installed);
+  if (!m.options.includes(m.speed)) m.speed = s.config.speed[key] = m.options[0];
+  s.model = m;
+  choices(
+    $("#editFamily"),
+    m.available.map((f) => [f, modelNames[f] || f]),
+    m.family,
+  );
+  choices(
+    $("#editSpeed"),
+    m.options.map((f) => [
+      f,
+      f === "none"
+        ? "原生 25 步"
+        : f.startsWith("pika")
+          ? "Pika 6 步"
+          : f === "turbo4"
+            ? "Turbo 4 步"
+            : "Turbo 8 步",
+    ]),
+    m.speed,
+  );
+  $("#editPrecision").hidden = m.family !== "nvfp4";
+  $("#editPrecision").value = m.fidelity;
+  const counts = {
+    image: marks.length + (p.reference === "image" ? (p.direction === "middle" ? 2 : 1) : 0),
+    video: Number(p.reference === "video"),
+    audio: 0,
+  };
+  for (const id of s.opt.refs) if (asset(id)) counts[asset(id).kind]++;
+  const actual = secondsToFrames(s);
+  $("#editSize").textContent =
+    s.index.width +
+    " × " +
+    s.index.height +
+    " · 沿用原片画幅" +
+    " · 模型生成 " + actual + " 帧（约 " + (actual / 24).toFixed(2) + " 秒）";
+  $("#editSummary").textContent = (modelNames[m.family] || "选择模型") +
+      " · " +
+      $("#editSpeed").selectedOptions[0]?.textContent +
+      " · " +
+      s.seconds +
+      " 秒 ⌄";
+  const invalid = p.issue ||
+      (!m.family || s.installed.missing.length
+        ? "本地模型或公共组件不可用，可继续编辑"
+        : s.opt.refs.some((id) => !asset(id))
+          ? "参考素材已移除"
+          : counts.image > 9 ||
+              counts.video > 3 ||
+              counts.audio > 3 ||
+              Object.values(counts).reduce((a, b) => a + b, 0) > 12
+            ? "含衔接素材的参考数量超限"
+            : "");
+  $("#routeHint").textContent =
+    invalid ||
+    (hard
+        ? "严格衔接帧"
+        : p.reference === "image"
+          ? "全能参考 · 软衔接，无法精确锁帧"
+          : "全能参考 · 使用所选视频");
+  $("#sendEdit").disabled = !!invalid || s.busy || s.submitting || !navigator.onLine;
+  $("#sendEdit").textContent = s.submitting ? "提交中…" : "生成视频 ↑";
+  s.timeline?.configure(s.limits[key] || {}, s.seconds);
+}
+function updateContinuation() {
+  const s = continuationInfo;
+  if (!s?.plan) return;
+  const html = referenceTiles(s.opt.refs, (id) => esc(editTag(s.opt, id)), "editMention");
+  if ($("#editRefs").innerHTML !== html) $("#editRefs").innerHTML = html;
+  paintMarks(s);
+  syncMark(s);
+}
+function secondsToFrames(s) {
+  return s.render_stops.find((n) => n >= 24 * s.seconds + 1) ?? s.render_stops.at(-1);
+}
+function setSeconds(s, n) {
+  s.seconds = Math.max(1, Math.min(24, Math.round(n)));
+  $("#editSeconds").value = s.seconds;
+  updateContinuation();
+}
+$("#editSeconds").onchange = (e) => setSeconds(continuationInfo, +e.target.value);
+$("#engineChoice").onchange = updateContinuation;
+for (const [id, field] of [
+  ["editFamily", "family"],
+  ["editSpeed", "speed"],
+  ["editPrecision", "precision"],
+])
+  $("#" + id).onchange = (e) => {
+    selectModel(continuationInfo.model, field, e.target.value);
+    updateContinuation();
+  };
+editStory.oninput = (e) => {
+  continuationInfo.opt.text = editStory.value;
+  editMentionPending = e.data === "@";
+  if (editMentionPending) {
+    const sel = getSelection();
+    if (sel.rangeCount) editRange = sel.getRangeAt(0).cloneRange();
+    continuationInfo.timeline.stop();
+    openDrawer("assets");
+  }
+};
+$("#editRefs").onclick = (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  if (!b.dataset.id) {
+    e.stopPropagation();
+    continuationInfo.timeline.stop();
+    openDrawer("assets");
+  } else if (!asset(b.dataset.id)) {
+    changeEditReference(continuationInfo.opt, b.dataset.id);
+    updateContinuation();
+  }
+};
+continuationDialog.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || e.target.closest("#markLayer input,#markLayer textarea,[contenteditable]"))
+    return;
+  continuationInfo?.timeline?.key(e);
+});
+function rememberEdit(s) {
+  const value = {
+    version: s.index.version,
+    draft: s.draft,
+    marks: s.marks,
+    seconds: s.seconds,
+    config: s.config,
+    engine: $("#engineChoice").value,
+    seed: $("#editSeed").value,
+  };
+  editSessions.set(s.source, value);
+  EditDrafts.save(s.source, value).catch(() => toast("浏览器未能保存编辑草稿，本次页面内仍可使用"));
+}
+window.addEventListener("pagehide", () => {
+  const s = continuationInfo;
+  if (s?.timeline) {
+    captureMark(s);
+    s.timeline.savePrompt();
+    rememberEdit(s);
+  }
+});
+function closeEdit() {
+  const s = continuationInfo;
+  if (!s) return;
+  hidePeek();
+  if ($("#editParameters").matches(":popover-open")) $("#editParameters").hidePopover();
+  s.resize?.disconnect();
+  dropMark(s);
+  s.timeline?.dispose();
+  rememberEdit(s);
+  while (editSessions.size > 4) editSessions.delete(editSessions.keys().next().value);
+  continuationInfo = null;
+}
+continuationDialog.addEventListener("close", () => {
+  if (!continuationDialog.open) closeEdit();
+});
 async function openContinuation(t, prior = null) {
-  const source = prior?.source || t.result.name;
-  const info = await api("continuation/" + encodeURIComponent(source));
-  if (!info.video_edit) throw Error("请重启工作台以启用视频编辑");
-  const config = structuredClone(cfg);
-  const key = prior?.engine || "fl2va";
-  for (const k of ["fl2va","ref2va"]) {
-    const choices = sampling(k,info.installed);
-    if (choices.includes("turbo4")) config.speed[k]="turbo4";
-    else if (!choices.includes(config.speed[k])) config.speed[k]=choices[0];
+  stopHover();
+  const epoch = ++openEpoch,
+    source = prior?.source || t.result.name;
+  const data = await api("video-timeline/" + encodeURIComponent(source));
+  if (epoch !== openEpoch) return;
+  closeEdit();
+  const index = data.index,
+    old = editSessions.get(source) ?? (await EditDrafts.read(source, index.version).catch(() => null));
+  if (epoch !== openEpoch) return;
+  const saved = !prior && old?.version === index.version ? old : null;
+  if (prior?.edit_version === 2 && prior.version !== index.version)
+    throw Error("原片已变更，请从作品重新打开");
+  const opt = {
+    ...emptyEdit(),
+    text: prior?.original_prompt || "",
+    refs: [...(prior?.refs || [])],
+    bindings: { ...prior?.bindings },
+  };
+  const s = (continuationInfo = {
+    ...data,
+    source,
+    opt,
+    epoch: 0,
+    config: saved?.config || structuredClone(cfg),
+    seconds: saved?.seconds || Math.max(1, Math.min(24, Math.round(((prior?.frames || 121) - 1) / 24))),
+    draft: saved?.draft || { extras: [] },
+    marks: saved?.marks || new Map(),
+  });
+  if (!saved && !prior)
+    for (const key of ["ref2va", "fl2va"])
+      if (sampling(key, s.installed).includes("turbo4")) s.config.speed[key] = "turbo4";
+  if (prior?.engine) {
+    s.config.family[prior.engine] = prior.family;
+    s.config.speed[prior.engine] = prior.lora;
+    s.config.fidelity = prior.fidelity || "fast";
   }
-  const direction = prior?.direction || "whole";
-  if (prior) {
-    if (prior.family) config.family[key] = prior.family;
-    if (sampling(key, info.installed).includes(prior.lora)) config.speed[key] = prior.lora;
-    config.fidelity = prior.fidelity || "fast";
-  }
-  const insertAt = Math.max(1, Math.min(info.frames - 1,
-    (prior?.direction==="middle" ? prior.start ?? prior.split_frame : null) ?? Math.floor(player.currentTime * info.fps) + 1));
-  const replacing = direction === "middle" && prior.resume_frame > prior.split_frame;
-  const cursor=Math.min(info.frames-1,Math.max(0,Math.floor(player.currentTime*info.fps)));
-  const initial = info.render_stops.includes(73) ? 73 : info.render_stops[0];
-  const lengths = {before:initial,middle:initial,after:initial,replace:initial};
-  const selected = replacing || direction==="whole" ? "replace" : direction;
-  // Reopen the same cuts when reusing settings, or map them onto the new movie.
-  const draft=prior?null:timelineDrafts.get(source) ?? storage("edit."+source,null) ?? storage("editResult."+t.id,null);
-  const saved=prior?.cuts ?? (!prior ? draft?.cuts ?? info.output_cuts ?? t.params?.output_cuts : null);
-  let cuts=saved?.length ? [...saved] : [0,info.frames];
-  if(prior && selected==="replace" && !prior.parts){
-    cuts=[...new Set([...cuts,prior.start??prior.split_frame??0,prior.end??prior.resume_frame??info.frames])].sort((a,b)=>a-b);
-  }
-  if(cuts.length===2 && info.frames>info.max_render_frames && !(prior?.engine==="fl2va" && selected==="replace")){
-    const count=Math.ceil(info.frames/345);
-    cuts=Array.from({length:count+1},(_,i)=>Math.floor(i*info.frames/count));
-  }
-  const focus=prior && selected==="replace" ? prior.start??prior.split_frame??0 : draft?.cursor??cursor;
-  if (prior && info.render_stops.includes(prior.frames)) lengths[selected] = prior.frames;
-  const defaultOverlap = Math.min(24, info.frames - 1, initial - 2);
-  const overlaps = {before: defaultOverlap, after: defaultOverlap};
-  if (prior && !prior.edit_version && direction !== "middle") {
-    overlaps[direction] = Math.min(prior.overlap_frames ?? 0, info.frames - 1, lengths[direction] - 2);
-  }
-  const editOptions = {};
-  for (const d of Object.keys(lengths)) {
-    const edit = d==="whole" || d==="replace";
-    editOptions[d]={engine:edit?"ref2va":"fl2va",keep:edit,auto:true,wholeAnchor:false,side:"after",
-      sound:edit?"preserve":"generate",refs:[],bindings:{}};
-  }
-  const blankClip=structuredClone(editOptions.replace);
-  if (prior) {
-    Object.assign(editOptions[selected],{engine:key,keep:!!prior.keep_length,auto:prior.auto_anchor!==false,wholeAnchor:prior.direction==="whole" && !!prior.anchors?.length,
-      sound:prior.sound || (info.audio?"generate":"mute"),side:prior.extend_side||"after",
-      refs:[...(prior.refs||[])],bindings:{...prior.bindings}});
-    if (prior.edit_version && ["before","after"].includes(selected)) overlaps[selected]=prior.end-prior.start;
-  }
-  continuationInfo = { ...info, source, config, direction: selected, options:editOptions, cursor:focus,cuts,selected:clipAt(cuts,focus),undo:[],
-    overlaps, spans: {}, drafts: {}, seed: prior?.seed >= 0 ? prior.seed : "",
-    insertAt,lengths };
-  const active=continuationInfo.selected;
-  continuationInfo.clips=cuts.slice(1).map((_,i)=>draft?.clips?.[i] ?? structuredClone(blankClip));
-  if(prior && selected==="replace"){
-    continuationInfo.clips[active]={...editOptions.replace,text:prior.original_prompt||"",native:lengths.replace};
-  } else if(!draft && !prior && t.params?.edit_version && !t.params.parts){
-    const p=t.params, i=clipAt(cuts,p.start);
-    Object.assign(continuationInfo.clips[i],{text:p.original_prompt||"",refs:[...(p.refs||[])],bindings:{...p.bindings}});
-  }
-  continuationInfo.options.replace=blankClip;
-  $("#continuationPrompt").value = prior?.original_prompt || "";
-  activateClip(continuationInfo);
-  $('#continuation [data-direction=middle]').disabled = info.frames < 2;
-  $("#framePlay").disabled = info.frames < 2;
-  $("#extendSize").title = `画幅锁定为原片尺寸 ${info.width} × ${info.height}`;
-  $("#sourceInfo").textContent = `原片 ${info.width} × ${info.height} · ${info.fps} fps · ${continuationSeconds(info.frames)} 秒`;
+  editError("");
+  $("#editSeed").value = saved?.seed ?? (prior?.seed >= 0 ? prior.seed : "");
+  $("#engineChoice").value = saved?.engine || (prior?.engine === "ref2va" ? "soft" : "auto");
+  choices(
+    $("#editSeconds"),
+    Array.from({ length: 24 }, (_, i) => [i + 1, i + 1 + " 秒"]),
+    s.seconds,
+  );
   player.pause();
   if (!continuationDialog.open) continuationDialog.showModal();
-  loadPreviews(source);
-  updateContinuation();
   continuationDialog.scrollTop = 0;
-  if (prior && legacyDurationChanged(prior)) {
-    openExtendPanel("duration");
-    $("#durationBreakdown").insertAdjacentHTML("beforebegin",
-      "<p>旧作品的拼接方式已更新，请重新确认重叠范围、模型和成片时长。</p>");
+  const root = document.createElement("div");
+  root.className = "video-ai-edit-options";
+  $("#timelineHost").replaceChildren(root);
+  const n = index.frames.length,
+    mid = (f) => Math.max(1, CanvasVideoTimeline.frameAt(index.frames, index.duration * f));
+  if (!s.draft.timeline) {
+    const legacy = !prior && storage("edit." + source, null);
+    const cuts = [...new Set([0, ...(prior?.cuts || data.output_cuts || legacy?.cuts || []), n])]
+      .filter((i) => Number.isInteger(i) && i >= 0 && i <= n)
+      .sort((a, b) => a - b);
+    const direction = ["before", "after", "middle"].includes(prior?.direction)
+      ? prior.direction
+      : "replace";
+    const kind =
+      prior?.resume_frame > prior?.split_frame || (prior?.end > prior?.start && !prior?.insert)
+        ? "bridge"
+        : "insert";
+    const cursor = Math.max(0, Math.min(n - 1, prior?.start ?? legacy?.cursor ?? 0)),
+      selected = cuts.findIndex((x) => x > cursor) - 1;
+    const fresh = () => ({ doc: [], extras: [] }),
+      center = mid(0.5);
+    const tl = (s.draft.timeline = {
+      version: index.version,
+      frames: n,
+      direction,
+      kind,
+      cursor,
+      selected,
+      cuts,
+      undo: [],
+      clips: cuts.slice(1).map(fresh),
+      options: {
+        before: { ...fresh(), boundary: 0, reference: "image" },
+        after: { ...fresh(), boundary: n, reference: "image" },
+        insert: { ...fresh(), start: center, end: center },
+        bridge: {
+          ...fresh(),
+          start: Math.min(mid(1 / 3), Math.max(1, n - 2)),
+          end: Math.min(n - 1, Math.max(2, mid(2 / 3))),
+        },
+      },
+    });
+    const active =
+      direction === "replace"
+        ? tl.clips[selected]
+        : tl.options[direction === "middle" ? kind : direction];
+    if (legacy?.clips?.length === tl.clips.length)
+      tl.clips.forEach((clip, i) => (clip.doc = [{ ...emptyEdit(), ...legacy.clips[i] }]));
+    if (!active.doc.length) active.doc = [opt];
+    if (prior && !prior.edit_version) {
+      const overlap = prior.overlap_frames || 0;
+      if (direction === "middle") {
+        active.start = prior.split_frame;
+        active.end = prior.resume_frame ?? prior.split_frame;
+      } else if (direction === "before" || direction === "after")
+        active.boundary = direction === "before" ? overlap : n - overlap;
+      editError("已按新版时间轴载入旧续拍，请核对选区、参考和生成时长。");
+    }
+    if (prior?.edit_version) {
+      Object.assign(active, {
+        start: prior.start,
+        end: prior.end,
+        reference: prior.reference || "image",
+        boundary: direction === "before" ? prior.end : prior.start,
+      });
+    }
   }
+  const tl = s.draft.timeline;
+  const prompt = {
+    getDocument: () => [s.opt],
+    setDocument: (doc) => {
+      s.opt = doc[0] || emptyEdit();
+      editStory.value = s.opt.text;
+    },
+  };
+  prompt.setDocument(
+    (tl.direction === "replace"
+      ? tl.clips[tl.selected]
+      : tl.options[tl.direction === "middle" ? tl.kind : tl.direction]
+    ).doc,
+  );
+  s.timeline = mountCanvasEditTimeline({
+    root,
+    index,
+    source: "/files/output/" + encodeURIComponent(source),
+    draft: s.draft,
+    prompt,
+    onChange: (p) => {
+      s.plan = p;
+      updateContinuation();
+    },
+    onDuration: (n) => setSeconds(s, n),
+    onPlayback: (value) => {
+      s.playing = value;
+      syncMark(s);
+    },
+    onDrag: (value) => {
+      s.dragging = value;
+      root.classList.toggle("draggingFrames", value);
+      syncMark(s);
+    },
+    close: () => continuationDialog.close(),
+  });
+  for (const v of root.querySelectorAll("video"))
+    for (const event of ["loadeddata", "seeked"]) v.addEventListener(event, () => syncMark(s));
+  syncSound();
+  s.resize = new ResizeObserver(() => alignMark(s));
+  s.resize.observe($("#framePair"));
+  updateContinuation();
 }
-continuationForm.addEventListener("click", event => {
-  const b = event.target.closest("button");
-  if (!b) return;
-  const d = b.dataset, info = continuationInfo;
-  if (d.direction && d.direction !== info.direction) {
-    stopFramePlayback();
-    const story = $("#continuationPrompt");
-    info.drafts[info.direction] = story.value;
-    info.direction = d.direction;
-    story.value = info.drafts[d.direction] || "";
-    activateClip(info);
-    updateContinuation();
-  } else if (d.panel) {
-    event.preventDefault();
-    if (extendPanel.matches(":popover-open") && extendPanel.dataset.panel === d.panel) extendPanel.hidePopover();
-    else openExtendPanel(d.panel);
-  } else if (b.hasAttribute("data-dismiss")) extendPanel.hidePopover();
-  else if (d.set) {
-    selectModel(continuationSettings().model, d.set, d.v);
-    syncQualityChoices(extendPanel, continuationSettings().model);
-    updateContinuation();
-  } else if (d.durationStep) selectRenderStop(+$("#extendDuration").value + Number(d.durationStep));
-  else if (d.seconds) selectRenderStop(info.render_stops.indexOf(+d.seconds));
+window.addEventListener("offline", () => {
+  if (continuationInfo) updateContinuation();
 });
-continuationForm.addEventListener("input", ({target}) => {
-  if(target===editStory) continuationSettings().opt.text=target.value;
-  if(target===editStory && !continuationSettings().hard){
-    const {opt}=continuationSettings();
-    for(const tag of target.value.match(/@(?:图|视频|音频)\d+/g)||[]){
-      const a=assets.find(x=>x.tag===tag && opt.refs.includes(x.id));
-      if(a && !opt.bindings[tag]) opt.bindings[tag]=a.id;
-    }
-  }
-  if (target === timeline) {
-    stopFramePlayback();
-    seekFrame(+timeline.value);
-  } else if (target.id === "extendDuration") selectRenderStop(+target.value);
-  else if (target.id === "extendSeed") continuationInfo.seed = target.value;
-});
-continuationDialog.addEventListener("keydown", e => {
-  if (e.isComposing) return;
-  if(continuationInfo.direction==="replace" && !e.target.matches("input,textarea,select") && !extendPanel.matches(":popover-open")){
-    if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="z"){e.preventDefault();$("#undoCut").click();return}
-    if(!e.ctrlKey && !e.metaKey && e.key.toLowerCase()==="s"){e.preventDefault();splitClip();return}
-  }
-  if (e.key === "Enter" && e.target.matches("#extendPanel input")) {
-    e.preventDefault();
-    if (e.target.reportValidity()) extendPanel.hidePopover();
-  }
-  if (e.target.matches("input,textarea,select") || extendPanel.matches(":popover-open")) return;
-  if (["ArrowLeft","ArrowRight"].includes(e.key)) {
-    e.preventDefault();
-    moveFrame(e.key === "ArrowLeft" ? -1 : 1);
-  }
-});
-$("#continuationClose").onclick = () => continuationDialog.close();
-continuationDialog.addEventListener("close", () => {
-  stopFramePlayback();
-  hidePeek();
-  const {source,cuts,cursor,clips}=continuationInfo;
-  const draft=structuredClone({cuts,cursor,clips});
-  timelineDrafts.set(source,draft);
-  try{save("edit."+source,draft)}catch{toast("浏览器存储已满，选段仅在当前页面保留")}
-  if (extendPanel.matches(":popover-open")) extendPanel.hidePopover();
-  extendPanel.replaceChildren();
-});
-continuationForm.onsubmit = async event => {
-  event.preventDefault();
-  const info = continuationInfo;
-  if (info.submitting || info.busy) return;
-  stopFramePlayback();
-  const {direction, renderFrames, model} = continuationSettings();
-  const error = $("#continuationError");
+window.addEventListener("online", async () => {
+  const s = continuationInfo;
+  if (!s) return;
   try {
-    if (!model.family || info.installed.missing.length) throw Error("请检查已安装模型");
-    if (!info.render_stops.includes(renderFrames)) throw Error("请选择有效的原生生成档位");
-    const seed = info.seed === "" ? -1 : Number(info.seed);
-    if (info.seed !== "" && (!Number.isInteger(seed) || seed < 0 || seed > 2147483647))
-      throw Error("随机种子请留空或填写 0 到 2147483647 之间的整数");
-    info.submitting = true;
-    updateContinuation();
-    const {opt,start,end,hard,whole}=continuationSettings();
-    const snapshot=structuredClone(info.clips);
-    const sourceCuts=[...info.cuts];
-    const {task}=await api("video-edit", {
-      source:info.source,direction:whole?"whole":direction,start,end,cuts:info.cuts,frames:renderFrames,engine:opt.engine,keep_length:opt.keep,
-      auto_anchor:whole?opt.wholeAnchor:opt.auto,extend_side:opt.side,sound:opt.sound,refs:hard?[]:opt.refs,bindings:hard?{}:opt.bindings,
-      prompt:$("#continuationPrompt").value.trim(),seed,
-      family: model.family, lora: model.speed, fidelity: model.family === "nvfp4" ? model.fidelity : "fast",
-    });
-    const p=task.params,cuts=p.output_cuts,delta=p.total_frames-p.source_frames;
-    const clips=cuts.slice(0,-1).map(lo=>{
-      if(lo===start && direction!=="replace") return {...info.options.replace,text:p.original_prompt,refs:p.refs,bindings:p.bindings};
-      return snapshot[clipAt(sourceCuts,lo>=start+p.added?lo-delta:lo)];
-    });
-    try{save("editResult."+task.id,{cuts,clips,cursor:start})}catch{toast("浏览器存储已满，无法保留其他选段草稿")}
-  } catch (e) {
-    if (info === continuationInfo) {
-      error.textContent = e.message;
-      error.hidden = false;
-      continuationForm.querySelector('[type=submit]').disabled = false;
+    const next = await api("video-timeline/" + encodeURIComponent(s.source));
+    if (s === continuationInfo) {
+      s.installed = next.installed;
+      s.limits = next.limits;
+      updateContinuation();
     }
-    return;
+  } catch (e) {
+    if (s === continuationInfo) editError(e.message);
+  }
+});
+$("#sendEdit").onclick = async () => {
+  const s = continuationInfo;
+  if (!s || s.submitting) return;
+  s.timeline.stop();
+  captureMark(s);
+  paintMarks(s);
+  if ($("#sendEdit").disabled) return;
+  const p = s.plan,
+    m = s.model,
+    opt = structuredClone(s.opt),
+    marks = usedMarks(s),
+    cuts = [...s.draft.timeline.cuts];
+  const seed = $("#editSeed").value === "" ? -1 : Number($("#editSeed").value);
+  if (!Number.isInteger(seed) || seed < -1 || seed > 2147483647)
+    return editError("种子应为 0 到 2147483647 的整数");
+  const at = (t) => (t === s.index.duration ? s.index.frames.length : s.index.frames.indexOf(t));
+  const req = {
+    edit_version: 2,
+    source: s.source,
+    version: s.index.version,
+    direction: p.direction,
+    insert: p.insert,
+    reference: p.reference,
+    start: at(p.start),
+    end: at(p.end),
+    cuts,
+    frames: secondsToFrames(s),
+    seed,
+    engine: m.key,
+    family: m.family,
+    lora: m.speed,
+    fidelity: m.fidelity,
+    refs: opt.refs,
+    bindings: opt.bindings,
+    locations: [],
+    prompt: opt.text,
+  };
+  s.submitting = true;
+  editError("");
+  routeEdit(s);
+  try {
+    const tags = new Map();
+    for (const [i, mark] of marks) {
+      if (!asset(mark.id)) {
+        const blob = await (await fetch(mark.image)).blob();
+        const [a] = await upload(
+          [new File([blob], "frame-" + (i + 1) + ".png", { type: "image/png" })],
+          false,
+        );
+        mark.id = a.id;
+      }
+      addReference(opt, mark.id);
+      tags.set(i, editTag(opt, mark.id));
+      if (mark.marked) req.locations.push(mark.id);
+    }
+    for (const [i, mark] of marks) {
+      for (const layer of mark.state.doc.layers) {
+        const a = layer.annotation;
+        if (layer.visible !== false && a?.instruction?.trim())
+          req.prompt +=
+            "\n" + tags.get(i) + " 标记 " + (a.markerNumber || "") + " " + a.instruction.trim();
+      }
+    }
+    req.prompt = req.prompt.replace(/@帧(\d+)/g, (_, n) => {
+      if (!tags.has(+n - 1)) throw Error("帧引用缺失，请重新引用");
+      return tags.get(+n - 1);
+    });
+    if (s !== continuationInfo || !continuationDialog.open) return;
+    req.start_us = p.start;
+    req.end_us = p.end;
+    req.anchors =
+      p.reference === "video"
+        ? []
+        : CanvasVideoTimeline.spliceGuides(
+            p.direction,
+            req.start,
+            req.end,
+            s.index.frames.length,
+            p.insert,
+          ).map(([, i, role]) => [role, i]);
+    const signature = JSON.stringify(req);
+    if (s.signature !== signature) {
+      s.signature = signature;
+      s.operation = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+    }
+    req.operation_id = s.operation;
+    await api("video-edit", req);
+    if (s === continuationInfo) {
+      continuationDialog.close();
+      closeViewer();
+    }
+    toast("已加入队列");
+    await refresh();
+  } catch (e) {
+    if (s === continuationInfo) editError(e.message);
   } finally {
-    info.submitting = false;
+    s.submitting = false;
+    if (s === continuationInfo) updateContinuation();
   }
-  if (info === continuationInfo && continuationDialog.open) {
-    continuationDialog.close();
-    closeViewer();
-  }
-  toast("已加入队列");
-  await refresh();
 };
-
 function detailRows(obj) {
   return (
     "<dl>" +
@@ -2286,7 +2203,7 @@ function show(t) {
     detailRows({
       模式: modes[p.mode],
       分辨率: p.size?.join(" × "),
-      时长: ((p.total_frames || p.frames) / 24).toFixed(2) + " 秒",
+      时长: (p.duration_us ? p.duration_us/1e6 : (p.total_frames || p.frames) / 24).toFixed(2) + " 秒",
       ...(p.edit_version ? {
         原片:p.source, 操作:editLabels[p.direction], 方式:p.engine==="ref2va"?"全能参考":"首尾帧",
         原片范围:p.start===p.end?"第 "+p.start+" 帧后":"第 "+(p.start+1)+"–"+p.end+" 帧",
@@ -2399,6 +2316,18 @@ wipe.oninput=()=>comparison.style.setProperty("--wipe",wipe.value+"%");
 function syncCompare() {
   if(!compare.value || !original.readyState || !current) return;
   const p=current.params;
+  if(p.edit_version===2&&p.timing){
+    const {start,end,generated,last}=p.timing,now=player.currentTime*1e6;
+    const delta=generated-(end-start),before=p.direction==="before";
+    const inside=now>=start&&now<start+generated;
+    const mapped=now<start?now:now>=start+generated?now-delta:before?now-delta:now;
+    const hold=player.paused||player.seeking||inside&&(mapped<start||mapped>=end);
+    const time=(inside?(start===end?(before?start:last):Math.max(start,Math.min(last,mapped))):mapped)/1e6;
+    original.playbackRate=player.playbackRate;
+    if(Math.abs(original.currentTime-time)>(hold ? .001 : .055))original.currentTime=time;
+    if(hold)original.pause();else if(original.paused)original.play().catch(()=>{});
+    return;
+  }
   const n=p.source_frames, delta=p.total_frames-n;
   const start=p.start ?? p.split_frame ?? (p.direction==="before"?0:n-(p.overlap_frames||0));
   const end=p.end ?? p.resume_frame ?? (p.direction==="before"?(p.overlap_frames||0):p.direction==="after"?n:start);
@@ -2457,13 +2386,13 @@ previewSound.querySelector("input").id = "previewVolume";
 const previewMute = previewSound.querySelector("button");
 delete previewMute.dataset.do;
 previewMute.onclick = toggleMute;
-$("#sourceInfo").before(previewSound);
+$("#citeFrame").before(previewSound);
 function syncSound() {
   const silent = player.muted || player.volume === 0;
   const level = silent ? 0 : player.volume;
   const percent = Math.round(level * 100) + "%";
-  frameVideos[0].volume = player.volume;
-  frameVideos[0].muted = silent;
+  for(const video of all("#framePair video")){video.volume=player.volume;video.muted=silent}
+
   for (const group of [viewerSound, previewSound]) {
     const button = group.querySelector("button"), slider = group.querySelector("input");
     const label = silent ? "取消静音" : "静音";
@@ -2550,8 +2479,8 @@ async function copy(s) {
 }
 async function action(a, el) {
   const t =
-    current ||
     tasks.find((x) => x.id === el?.closest("[data-task]")?.dataset.task) ||
+    current ||
     historyRows.find(
       (x) =>
         x.id ===
@@ -2630,6 +2559,8 @@ async function action(a, el) {
       break;
     }
     case "queue":
+      openDrawer(a);
+      return refresh();
     case "assets":
     case "prefs":
       openDrawer(a);
@@ -2769,13 +2700,21 @@ async function action(a, el) {
       await api("tasks/" + t.id + "/cancel", {});
       await refresh();
       break;
+    case "previousTaskPage":
+    case "nextTaskPage":
+      taskPage = shownTaskPage + (a === "nextTaskPage" ? 1 : -1);
+      return refresh();
     case "plan":
       return openPlanner();
     case "reschedule":
       return openPlanner(t);
-    case "viewTask":
-      show(t);
+    case "viewTask": {
+      const { task } = await api("tasks/" + encodeURIComponent(t.id));
+      if (!task.output_available) throw Error("成品文件不可用");
+      if (task.result.name.toLowerCase().endsWith(".mp4")) show(task);
+      else location.href = task.result.url;
       break;
+    }
     case "reuse":
       return reuse(t);
     case "extendVideo":
@@ -2785,7 +2724,7 @@ async function action(a, el) {
       if (p.mode === "continuation") {
         if (p.parts || legacyDurationChanged(p)) return openContinuation(t, { ...p, seed: -1 });
         await api(p.edit_version?"video-edit":"continuation", {
-          ...p,seed:-1,prompt:p.original_prompt,
+          ...p,operation_id:"",seed:-1,prompt:p.original_prompt,
           auto_anchor:p.direction==="whole"?!!p.anchors?.length:p.auto_anchor,
         });
         closeViewer();
@@ -2822,6 +2761,13 @@ async function action(a, el) {
     case "back":
     case "forward": {
       player.pause();
+      if(t.params.edit_version===2){
+        const index=t.nativeIndex??=(await api("video-timeline/"+encodeURIComponent(t.result.name))).index;
+        if(current!==t)return;
+        const i=Math.max(0,Math.min(index.frames.length-1,CanvasVideoTimeline.frameAt(index.frames,Math.round(player.currentTime*1e6))+(a==="back"?-1:1)));
+        player.currentTime=(index.frames[i]+(index.frames[i+1]??index.duration))/2e6;
+        break;
+      }
       const frameCount = t.params.total_frames || t.params.frames;
       const i = Math.min(
         frameCount - 1,
@@ -3363,22 +3309,29 @@ async function refresh() {
   if (running) return;
   running = true;
   try {
+    const page = drawer === "queue" ? taskPage : shownTaskPage;
     const [q, state] = await Promise.all([
-      api("tasks?limit=200"),
+      api("tasks?include_active=true&limit=" + taskPageSize + "&offset=" + page * taskPageSize),
       api("queue/state"),
     ]);
     const sig = () =>
       JSON.stringify([
         paused,
+        moreTasks,
         tasks.map((t) => [
           t.id,
           t.status,
           t.scheduled_at,
           t.params.release_vram,
           t.params.idle_minutes,
+          t.output_available,
         ]),
       ]);
     const old = sig();
+    const wasActive = new Set(active().map((t) => t.id));
+    const pageChanged = shownTaskPage !== page;
+    shownTaskPage = page;
+    moreTasks = q.has_more;
     tasks = q.tasks;
     paused = state.paused;
     idleSeconds = state.idle_seconds;
@@ -3399,10 +3352,13 @@ async function refresh() {
         if (drawer === "assets") drawDrawer();
       }
     }
-    if (active().length === 0 && changed && tasks[0]?.status === "failed")
-      toast("生成失败，请在任务队列查看原因");
+    if (tasks.some((t) => t.status === "failed" && wasActive.has(t.id)))
+      toast("任务失败，请在任务列表查看原因");
     if (drawer === "queue") {
-      if (changed) drawDrawer();
+      if (changed || pageChanged) {
+        drawDrawer();
+        if (pageChanged) $("#drawerBody").scrollTop = 0;
+      }
       else
         for (const t of active()) {
           const el = $('[data-task="' + t.id + '"] .live');
@@ -4636,7 +4592,7 @@ function showPeek(anchor) {
   reveal(peek, 7);
 }
 const anchorSelector =
-  "#inputs .tile.filled,#editRefs .tile.filled,#prompt .refChip,#details .refChip";
+  "#inputs .tile.filled,#editRefs .tile.filled,#continuationPrompt .refChip[data-ref],#prompt .refChip,#details .refChip";
 document.addEventListener("focusin", (e) => {
   const a = e.target.closest(anchorSelector);
   if (a && a.matches(":focus-visible")) showPeek(a);
@@ -4728,3 +4684,4 @@ $("#inputs").addEventListener("scroll", hidePeek);
 prompt.addEventListener("scroll", hidePeek);
 
 init();
+document.querySelector("#editTheme").onclick=()=>continuationDialog.classList.toggle("light");

@@ -1,0 +1,26 @@
+{
+  "source": {"frames": 200, "stepUs": 40000, "durationUs": 8000000},
+  "generated": {"frames": 125, "stepUs": 40000},
+  "cases": [
+    {"id":"prepend","direction":"before","reference":"image","a":0,"b":0,"hardFrames":true,"guides":[[0,"last_frame"]],"skip":[false,true],"outputFrames":324},
+    {"id":"prepend-trim","direction":"before","reference":"image","a":0,"b":50,"hardFrames":true,"guides":[[49,"last_frame"]],"skip":[false,false],"outputFrames":275},
+    {"id":"append","direction":"after","reference":"image","a":200,"b":200,"hardFrames":true,"guides":[[199,"first_frame"]],"skip":[true,false],"outputFrames":324},
+    {"id":"append-trim","direction":"after","reference":"image","a":150,"b":200,"hardFrames":true,"guides":[[150,"first_frame"]],"skip":[false,false],"outputFrames":275},
+    {"id":"insert-adjacent","direction":"middle","reference":"image","insert":true,"a":100,"b":100,"hardFrames":true,"guides":[[99,"first_frame"],[100,"last_frame"]],"skip":[true,true],"outputFrames":323},
+    {"id":"insert-gap","direction":"middle","reference":"image","insert":true,"a":80,"b":120,"hardFrames":true,"guides":[[79,"first_frame"],[120,"last_frame"]],"skip":[true,true],"outputFrames":283},
+    {"id":"bridge","direction":"middle","reference":"image","insert":false,"a":80,"b":120,"hardFrames":true,"guides":[[80,"first_frame"],[120,"last_frame"]],"skip":[false,true],"outputFrames":284},
+    {"id":"soft-gap","direction":"middle","reference":"image","insert":true,"a":80,"b":120,"hardFrames":false,"guides":[[79,"first_frame"],[120,"last_frame"]],"skip":[false,false],"outputFrames":285},
+    {"id":"video-before","direction":"before","reference":"video","a":0,"b":50,"hardFrames":false,"guides":[],"skip":[false,false],"outputFrames":275},
+    {"id":"video-after","direction":"after","reference":"video","a":150,"b":200,"hardFrames":false,"guides":[],"skip":[false,false],"outputFrames":275},
+    {"id":"edit-clip","direction":"replace","reference":"video","a":50,"b":100,"hardFrames":false,"guides":[],"skip":[false,false],"outputFrames":275},
+    {"id":"edit-whole","direction":"replace","reference":"video","a":0,"b":200,"hardFrames":false,"guides":[],"skip":[false,false],"outputFrames":125}
+  ],
+  "variableRate": {
+    "index":{"frames":[0,300000,1000000,2100000,3100000],"duration":4000000},
+    "ranges":[
+      {"a":0,"b":1,"moving":"right","limits":{"min":2,"max":3},"expected":[0,3]},
+      {"a":4,"b":5,"moving":"left","limits":{"min":2,"max":3},"expected":[2,5]},
+      {"a":0,"b":5,"moving":"right","limits":{"min":5},"expected":null}
+    ]
+  }
+}

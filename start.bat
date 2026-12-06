@@ -13,8 +13,19 @@ if not exist bin\bin\tela.exe (
   pause
   exit /b 1
 )
-set "LISTEN=127.0.0.1:8080"
-if /i "%~1"=="lan" set "LISTEN=0.0.0.0:8080"
-start "" http://127.0.0.1:8080
-"%PY%" -X utf8 server.py --listen %LISTEN%
+if exist shared_worker.py (
+  set "LAN="
+  if /i "%~1"=="lan" (
+    "%PY%" -X utf8 shared_worker.py --open --lan
+  ) else (
+    "%PY%" -X utf8 shared_worker.py --open
+  )
+) else (
+  start "" http://127.0.0.1:8080
+  if /i "%~1"=="lan" (
+    "%PY%" -X utf8 server.py --listen 0.0.0.0:8080
+  ) else (
+    "%PY%" -X utf8 server.py --listen 127.0.0.1:8080
+  )
+)
 if errorlevel 1 pause

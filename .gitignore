@@ -49,3 +49,16 @@
 !/guide/schedule.jpg
 !/guide/settings.jpg
 !/guide/studio.jpg
+
+!/native_edit.py
+!/ui/port/
+!/ui/edit.css
+!/docs/
+/docs/*
+!/docs/video-port/
+!/ui/edit-drafts.js
+
+!/studio_bridge.py
+!/ui/h3-queue.js
+
+!/shared_worker.py

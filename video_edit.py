@@ -38,6 +38,8 @@ def plan(n, p):
     if not 0 <= a <= b <= n or not dict(whole=a == 0 and b == n, replace=a < b,
             middle=0 < a == b < n, before=a == 0 and b < n, after=0 < a and b == n)[op]:
         raise ValueError("所选范围与编辑方式不符")
+    if p.get("reference_source") is not None and not (op == "replace" and 0 < a < b < n):
+        raise ValueError("替换中间需要保留左右两侧的画面")
     hard = p["engine"] == "fl2va"
     if p.get("segment_budget"):
         if op != "whole" or hard or not p["keep_length"]:
@@ -124,7 +126,7 @@ def references(p, library):
     hard = p["engine"] == "fl2va"
     if hard and items:
         raise ValueError("添加额外参考素材请切换全能参考")
-    counts = dict(video=1, image=len(p["anchors"]), audio=0)
+    counts = dict(video=int(p.get("reference_source") is not False), image=len(p["anchors"]), audio=0)
     tokens = {}
     for item in items:
         k = item["kind"]
@@ -132,6 +134,8 @@ def references(p, library):
         tokens[item["id"]] = f"<{TOKENS[k]} {counts[k]}>"
     if p.get("parts") and len(p["parts"])>1 and p["auto_anchor"]:
         counts["image"] += 1
+    if not hard and not sum(counts.values()):
+        raise ValueError("全能参考至少需要一项素材。可启用参考原片、自动衔接，或添加参考素材。")
     if sum(counts.values()) > 12 or counts["image"] > 9 or max(counts["video"], counts["audio"]) > 3:
         raise ValueError("含自动素材最多 12 项，其中图片 9、视频 3、音频 3")
     def expand(match):
@@ -156,8 +160,12 @@ def instruction(p, text, items):
              "context_frame":"仅参考原片中的主体和运动，不限制延伸方向的终点"}
     cues = [f"<Picture {i}> {roles[key]}。" for i,(key,_) in enumerate(p["anchors"],1)]
     if op in ("whole", "replace"):
-        label = "video editing"
-        goal = "The target video is an edited version of <Video 1>. 保留未要求修改的内容和运动。"
+        if p.get("reference_source") is False:
+            label = "segment replacement"
+            goal = "只生成用于替换的片段，按提示词和参考素材衔接前后的画面。"
+        else:
+            label = "video editing"
+            goal = "The target video is an edited version of <Video 1>. 保留未要求修改的内容和运动。"
         if op == "whole" and extra > 0:
             label += " + video continuation"
             goal += f"在片{'头向前' if p['extend_side']=='before' else '尾向后'}自然延伸 {extra/c.FPS:.3f} 秒。"
@@ -177,8 +185,9 @@ def instruction(p, text, items):
         goal += f"在前 {p['added']/c.FPS:.3f} 秒内完成编辑和衔接，剩余时间保持结束状态。"
     if items:
         label += " + reference generation"
+    kinds = [] if p.get("reference_source") is False else ["video"]
     compiled = prompt_format.compile_prompt(task, "ref2va",
-        ["video"] + ["image"]*len(cues) + [x["kind"] for x in items])
+        kinds + ["image"]*len(cues) + [x["kind"] for x in items])
     return compiled.replace("summary:\n", f"summary:\n[{label}] {goal}\n", 1).replace(
         "retention_analysis:\n", "retention_analysis:\n"+" ".join(cues)+"\n", 1)
 
@@ -220,12 +229,17 @@ def render(source, p, library, on_line, cancel, on_part=None):
         if p["engine"] == "fl2va":
             result = tr.run_fl2va_keyframes(prompt, **keys, **kw)
         else:
-            lo,hi = p["context"]
-            guide = source
-            if (lo,hi) != (0,clip.frames) or hi-lo < 5:
-                guide = folder/"context.mp4"
-                c._extract_context(source,clip,lo,hi-lo,True,guide)
-            result = tr.run_ref2va(prompt,[str(guide),*keys.values(),*(x["path"] for x in items)],edit_turbo=True,**kw)
+            refs = []
+            if p.get("reference_source") is not False:
+                lo,hi = p["context"]
+                guide = source
+                if (lo,hi) != (0,clip.frames) or hi-lo < 5:
+                    guide = folder/"context.mp4"
+                    c._extract_context(source,clip,lo,hi-lo,True,guide)
+                refs.append(str(guide))
+            refs.extend(keys.values())
+            refs.extend(x["path"] for x in items)
+            result = tr.run_ref2va(prompt,refs,edit_turbo=True,**kw)
         if not result.ok:
             return result
         if cancel.is_set():

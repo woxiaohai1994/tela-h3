@@ -1,0 +1,217 @@
+.image-layer-editor.ile-annotation-tools .ile-options :is([data-brush-options], [data-mark-options], [data-shape-options]):not([hidden]) { display: contents; }
+.image-layer-editor.ile-annotation-tools .image-annotation-param { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; margin: 0; }
+.image-layer-editor.ile-annotation-tools .image-annotation-param-label { flex: none; margin: 0; font-size: 12px; line-height: 20px; white-space: nowrap; }
+.image-annotation-swatches { flex: none; display: flex; align-items: center; gap: 0; min-width: 0; height: 32px; }
+.image-layer-editor.ile-annotation-tools .image-annotation-value { flex: 0 0 60px; box-sizing: border-box; display: flex; align-items: center; gap: 4px; height: 32px; min-width: 0; margin: 0; padding: 0 6px; border: 1px solid var(--color-border, #e5e7eb); border-radius: 6px; background: var(--color-surface, #fff); font-size: 12px; }
+
+.image-layer-editor.ile-annotation-tools .image-annotation-value input { appearance: textfield; width: 100%; min-width: 0; height: 30px; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; outline: 0; box-shadow: none; background: transparent; text-align: right; font: inherit; font-variant-numeric: tabular-nums; }
+.image-annotation-value input::-webkit-inner-spin-button, .image-annotation-value input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+.image-annotation-value > span { flex: none; color: var(--ile-muted); }
+.image-layer-editor.ile-annotation-tools .ile-options input[type=range] { flex: 1; width: 0; min-width: 0; height: 32px; margin: 0; }
+.image-layer-editor.ile-annotation-tools .ile-options input[type=color] { flex: 0 0 32px; width: 32px; height: 32px; min-height: 32px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
+.image-layer-editor.ile-annotation-tools .ile-options input[type=color]::-webkit-color-swatch-wrapper { padding: 5px; }
+.image-layer-editor.ile-annotation-tools .ile-options input[type=color]::-webkit-color-swatch { border: 1px solid rgb(127 127 127 / 25%); border-radius: 50%; }
+.image-layer-editor.ile-annotation-tools .ile-options input[type=color]::-moz-color-swatch { margin: 5px; border: 1px solid rgb(127 127 127 / 25%); border-radius: 50%; }
+.image-layer-editor.ile-annotation-tools .ile-options [data-shape-no-fill] { display: flex; flex: 0 0 32px; align-items: center; justify-content: center; width: 32px; min-width: 32px; height: 32px; min-height: 32px; margin: 0; padding: 0; border-color: transparent; background: transparent !important; line-height: 1; }
+.image-layer-editor.ile-annotation-tools .ile-options [data-shape-no-fill] svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.image-layer-editor.ile-annotation-tools .ile-options [data-shape-no-fill][aria-pressed=true] { border-color: var(--color-primary, #3b82f6); color: var(--color-primary, #3b82f6); }
+.image-layer-editor.ile-annotation-tools .image-annotation-param.is-disabled > :is(input, .image-annotation-value) { opacity: .45; cursor: not-allowed; }
+.image-layer-editor.ile-annotation-tools .ile-options .image-annotation-unused, .ile-annotation-tools [data-tip-preview], .ile-annotation-tools [data-background-color], .ile-annotation-tools [data-action=swap-colors], .ile-annotation-tools[data-annotation-tool=eraser] :is([data-paint-colors], [data-parameter=brush-opacity]), .ile-annotation-tools:not([data-annotation-tool=number]) [data-marker-badge-options] { display: none !important; }
+.image-annotation-swatches:empty { display: none; }
+.image-layer-editor.ile-annotation-tools .image-annotation-param:is([data-parameter="brush-opacity"], [data-parameter="mark-opacity"], [data-parameter="shape-opacity"])::before { content: ""; position: absolute; left: -12px; top: 4px; bottom: 4px; width: 1px; background: var(--color-border, #e5e7eb); }
+.ile-annotation-tools [data-parameter="mark-opacity"] { display: none !important; }
+.image-smart-text-editor { position: absolute; inset: 0; z-index: 5; overflow: hidden; }
+.image-smart-text-editor .canvas-container { position: absolute !important; inset: 0; }
+.image-layer-editor.ile-annotation-tools [hidden] { display: none !important; }
+.image-layer-editor.ile-annotation-tools .ile-marker-editor.has-coordinates { flex-wrap: wrap; height: auto; padding: 10px 14px; gap: 6px 10px; border-radius: 16px; }
+.image-layer-editor.ile-annotation-tools .ile-marker-editor [data-marker-coordinates] { flex: 0 0 100%; font: 12px/1.5 var(--font-ui, sans-serif); color: #525252; overflow-wrap: anywhere; }
+.image-layer-editor.ile-annotation-tools .ile-marker-editor.has-coordinates input[data-marker-instruction] { height: 34px; }
+.image-layer-editor.ile-annotation-tools [data-reference-opacity-options] { display: none !important; }
+.image-layer-editor.ile-reference.ile-annotation-tools .ile-options { display: flex; flex-wrap: wrap; width: max-content; max-width: calc(100% - 88px); gap: 8px 20px; }
+.image-layer-editor.ile-reference.ile-annotation-tools .image-annotation-param { flex: 1 1 220px; max-width: 300px; }
+.image-layer-editor.ile-reference.ile-annotation-tools .ile-options > span:not([hidden]) { padding: 0; border: 0; }
+
+@media (max-width: 720px) {
+    .image-layer-editor.ile-annotation-tools .image-annotation-param::before { display: none; }
+}
+/* A flexing range has no intrinsic width; give the floating host a real track budget. */
+.image-layer-editor.ile-reference.ile-annotation-tools:is([data-annotation-tool=brush], [data-annotation-tool=markRect]) .ile-options { width: min(560px, calc(100% - 88px)); }
+.image-layer-editor.ile-reference.ile-annotation-tools:is([data-annotation-tool=eraser], [data-annotation-tool=text], [data-annotation-tool=number]) .ile-options { width: min(320px, calc(100% - 88px)); }
+
+/* Keep identification suggestions, material and instruction at the selected marker. */
+.image-layer-editor.ile-annotation-tools .ile-marker-composer {
+    --ile-marker-control-height: 44px;
+    display:flex; flex-direction:column;
+    align-items:stretch; gap:10px; height:auto; min-height:0;
+    max-height:none; overflow:visible; padding:10px 12px;
+    border: 1px solid #444950; border-radius: 16px; background: #232426; color: #f5f5f5; box-shadow: none;
+}
+.image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-heading {
+    position: absolute; bottom: calc(100% + 10px); left: 0; display: flex; align-items: center; gap: 4px;
+    max-width: 100%; padding: 4px; border: 2px solid #fff; border-radius: 12px;
+    background: #000; color: #fff; box-shadow: 0 2px 8px #0003;
+}
+.image-layer-editor.ile-annotation-tools .ile-marker-composer [data-marker-coordinates] {
+    flex: 0 1 auto; min-width: 0; padding: 4px 10px; color: #fff; font: 700 17px/1.4 var(--font-ui, sans-serif);
+}
+.image-layer-editor .ile-marker-composer .ile-marker-heading [data-marker-remove] {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px; flex: none;
+    width: auto; height: 34px; min-height: 34px; padding: 0 9px; border: 0; border-left: 1px solid #fff;
+    border-radius: 0 7px 7px 0; background: transparent; color: #fff; font: 500 13px/1 var(--font-ui, sans-serif);
+}
+.image-layer-editor .ile-marker-composer .ile-marker-heading [data-marker-remove]:hover { background: #222; color: #fff; }
+.image-layer-editor .ile-marker-composer .ile-marker-heading [data-marker-remove] svg { width: 17px; height: 17px; }
+
+.ile-marker-images { display:flex; align-items:center; }
+.ile-marker-images[hidden] { display:none; }
+.ile-marker-compose-line { display:flex; align-items:flex-end; gap:6px; }
+.ile-marker-compose-line textarea { flex:1 1 0; }
+.image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-compose-line > button {
+    position:relative; display:inline-flex; align-items:center; justify-content:center; flex:0 0 36px;
+    width:36px; min-width:36px; height:36px; min-height:36px; margin:0 0 4px; padding:0;
+    border:0; border-radius:10px; color:var(--color-text-secondary,#64748b); background:transparent;
+}
+.image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-compose-line > button:is(:hover,:focus-visible):not(:disabled),
+.image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-compose-line > [data-marker-erase-object][aria-pressed=true] {
+    background:var(--color-primary-soft,#eff6ff); color:var(--color-primary,#3b82f6);
+}
+.image-layer-editor .ile-marker-composer .ile-region-upload svg { width:22px; height:22px; stroke-linecap:round; }
+.image-layer-editor .ile-marker-compose-line .ile-marker-action-hint {
+    position:absolute; bottom:calc(100% + 7px); left:50%; transform:translateX(-50%); z-index:1; width:max-content; max-width:none;
+    pointer-events:none; visibility:hidden; padding:6px 9px; border-radius:6px;
+    background:var(--color-surface-inverse,#20242b); color:var(--color-text-inverse,#fff);
+    font:500 12px/1.45 var(--font-ui,sans-serif); text-align:center; white-space:nowrap;
+}
+.image-layer-editor .ile-marker-compose-line button:is(:hover,:focus-visible):not([aria-expanded=true]) .ile-marker-action-hint { visibility:visible; }
+
+.image-layer-editor.ile-annotation-tools .ile-marker-composer textarea[data-marker-instruction] {
+    align-self:end; resize: none; width: 100%; min-width: 0;
+    height: var(--ile-marker-control-height); min-height: var(--ile-marker-control-height); max-height: none; overflow-y: auto;
+    padding: calc((var(--ile-marker-control-height) - 1.65em) / 2) 0; border: 0;
+    outline: none; background: transparent; color: #f5f5f5; font: 16px/1.65 var(--font-ui, sans-serif); overflow-wrap: anywhere;
+}
+.image-layer-editor .ile-marker-composer textarea::placeholder { color: #b5b7bb; opacity: 1; }
+.image-layer-editor .ile-marker-composer > button { grid-row: 2; }
+.image-layer-editor .ile-marker-composer > button:not(.reference-source-add) { flex: none; padding: 0; border: 0; }
+.image-layer-editor .ile-marker-composer [data-marker-confirm] { grid-column: 3; width: var(--ile-marker-control-height); height: var(--ile-marker-control-height); min-height: var(--ile-marker-control-height); border-radius: 50%; background: #78adff; color: #fff; }
+.image-layer-editor .ile-marker-composer [data-marker-confirm]:hover { background: #659ef6; }
+.image-layer-editor .ile-marker-composer > [data-marker-remove], .image-layer-editor .ile-marker-composer > .ile-marker-divider { display: none; }
+.image-layer-editor .ile-marker-composer button svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linejoin: round; }
+.image-layer-editor .ile-marker-attachment { position: relative; width: 68px; height: 68px; flex: none; }
+.image-layer-editor.image-upscale-dialog .ile-marker-attachment img, .image-layer-editor .ile-marker-attachment img {
+    position: static; inset: auto; transform: none; display: block; width: 68px; height: 68px; object-fit: cover; border-radius: 10px;
+}
+.image-layer-editor.ile-annotation-tools .ile-marker-editor .ile-marker-reference-edit {
+    display: block; width: 100%; height: 100%; min-height: 0; padding: 0; border: 0;
+    border-radius: 10px; background: transparent; cursor: zoom-in;
+}
+.image-layer-editor .ile-marker-reference-edit:focus-visible {
+    outline: 2px solid var(--color-primary); outline-offset: 2px;
+}
+.image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-attachment > .ile-marker-reference-detach {
+    position: absolute; top: -4px; right: -4px; display: grid; place-items: center;
+    width: 20px; min-width: 20px; height: 20px; min-height: 20px; padding: 0;
+    border: 0; border-radius: 50%; background: var(--color-surface,#fff); color: var(--color-text,#1f2937);
+    font: 400 16px/1 var(--font-ui,sans-serif); opacity: 0; pointer-events: none;
+}
+.image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-attachment:is(:hover,:focus-within) > .ile-marker-reference-detach {
+    opacity: 1; pointer-events: auto;
+}
+@media (hover: none) {
+    .image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-attachment > .ile-marker-reference-detach { opacity: 1; pointer-events: auto; }
+}
+.image-layer-editor .ile-marker-composer [hidden] { display: none !important; }
+:is(.image-layer-editor.ile-smart-edit, .iw-marker-prompts-host) .ile-marker-prompts { max-height: 180px; }
+:is(.image-layer-editor.ile-smart-edit, .iw-marker-prompts-host) .ile-marker-prompt-row { display: grid; grid-template-columns: auto minmax(0,1fr); gap: 8px; max-width: 100%; white-space: normal; text-align: left; padding: 8px; }
+:is(.image-layer-editor.ile-smart-edit, .iw-marker-prompts-host) .ile-marker-prompt-row img { grid-row: 1; grid-column: 1 / -1; width: 52px; height: 52px; object-fit: cover; border-radius: 6px; }
+:is(.image-layer-editor.ile-smart-edit, .iw-marker-prompts-host) .ile-marker-prompt-row strong { grid-row: 2; grid-column: 1; color: var(--color-primary, #2563eb); font-weight: 600; }
+:is(.image-layer-editor.ile-smart-edit, .iw-marker-prompts-host) .ile-marker-prompt-row span { grid-row: 2; grid-column: 2; overflow-wrap: anywhere; white-space: pre-wrap; }
+.reference-marker-row > button { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.reference-region-thumbnail { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; order: -1; }
+.image-layer-editor.ile-annotation-tools .ile-marker-composer textarea[data-marker-instruction]:focus-visible { outline:none !important; }
+.image-layer-editor.ile-smart-edit .image-smart-edit-input { height:240px; max-height:360px; }
+
+.reference-marker-rows .reference-marker-row { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+
+.ile-marker-prompt-item { display: flex; align-items: flex-start; max-width: 100%; gap: 2px; }
+.ile-marker-prompt-item .ile-marker-prompt-row { min-width: 0; }
+.image-layer-editor .ile-marker-prompt-delete { flex: none; width: 24px; height: 26px; min-height: 26px; padding: 0; background: transparent; border: 0; color: var(--ile-muted); font-size: 18px; }
+.reference-marker-row > .reference-marker-delete { align-self: flex-end; font-size: 12px; }
+
+/* Label-bound prompt segments read as one paragraph; images stay on their own row. */
+:is(.image-layer-editor.ile-smart-edit, .iw-marker-prompts-host) .ile-marker-prompts { display:block; line-height:1.9; font-size:15px; white-space:normal; overflow-wrap:anywhere; overflow-x:hidden; }
+:is(.image-layer-editor.ile-smart-edit, .iw-marker-prompts-host) .ile-marker-prompt-item { display:inline; }
+:is(.image-layer-editor.ile-smart-edit, .iw-marker-prompts-host) .ile-marker-prompt-row { display:inline; padding:0; border:0; border-radius:3px; background:transparent; font:inherit; line-height:inherit; white-space:normal; }
+:is(.image-layer-editor.ile-smart-edit, .iw-marker-prompts-host) .ile-marker-prompt-row strong { overflow-wrap:anywhere; font-weight:500; }
+:is(.image-layer-editor.ile-smart-edit, .iw-marker-prompts-host) .ile-marker-prompt-row span { white-space:pre-wrap; }
+:is(.image-layer-editor.ile-smart-edit, .iw-marker-prompts-host) .ile-marker-prompt-row .ile-marker-action-summary { display:inline-block; max-width:min(16em,100%); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:bottom; }
+.annotation-prompt-number { display:inline-flex; align-items:center; justify-content:center; min-width:1.15em; height:1.15em; padding:0 2px; border:1.5px solid currentColor; border-radius:4px; line-height:1; font-variant-numeric:tabular-nums; }
+:is(.image-layer-editor.ile-smart-edit, .iw-marker-prompts-host) .ile-marker-prompts .ile-marker-prompt-delete {
+    display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
+    width: 20px; min-width: 20px; height: 20px; min-height: 0; margin: 0 2px; padding: 0;
+    border: 0; border-radius: 4px; background: transparent; color: var(--ile-muted); font: 400 15px/1 var(--font-ui,sans-serif);
+}
+.ile-marker-prompt-images,.reference-marker-images { display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px; }
+.image-layer-editor .ile-marker-prompt-images > button,.reference-whole-prompt .reference-marker-images > button { min-width:0; min-height:0; padding:0; border:0; background:transparent; }
+.ile-marker-prompt-images img,.reference-marker-images img { display:block; width:52px; height:52px; object-fit:cover; border-radius:6px; }
+/* Separate the composer's glass from its floating heading so both can sample the image. */
+.image-layer-editor.ile-annotation-tools .ile-marker-composer::before,
+.image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-heading,
+.image-layer-editor.ile-annotation-tools .ile-marker-caption {
+ background:var(--media-glass-text-surface,var(--color-surface));
+ color:var(--color-text,#1f2937); border:0;
+ backdrop-filter:var(--media-glass-text-filter); -webkit-backdrop-filter:var(--media-glass-text-filter);
+ box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--color-text,#1f2937) 10%,transparent);
+}
+.image-layer-editor.ile-annotation-tools .ile-marker-composer {
+ background:transparent; color:var(--color-text); border:0;
+}
+.image-layer-editor.ile-annotation-tools .ile-marker-composer::before {
+ content:''; position:absolute; inset:0; z-index:-1; pointer-events:none; border-radius:inherit;
+}
+.image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-heading { border-radius:12px; padding:5px; gap:8px; }
+.image-layer-editor.ile-annotation-tools .ile-marker-composer [data-marker-coordinates] { color:var(--color-text,#1f2937); font-size:14px; font-weight:600; padding:4px 8px; }
+.image-layer-editor.ile-annotation-tools .ile-marker-composer textarea[data-marker-instruction] { color:var(--color-text,#1f2937); font-size:15px; }
+.image-layer-editor.ile-annotation-tools .ile-marker-composer textarea::placeholder { color:var(--color-text-secondary,#64748b); }
+.image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-heading [data-marker-remove] {
+ background:transparent; color:var(--color-text-secondary,#64748b); border:0; border-radius:10px;
+}
+.image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-heading [data-marker-remove]:hover:not(:disabled) {
+ background:color-mix(in srgb,var(--color-danger,#dc3545) 12%,transparent); color:var(--color-danger-text,#dc3545);
+}
+.image-layer-editor.ile-annotation-tools .ile-marker-composer [data-marker-confirm] { background:var(--color-btn-primary,#3b82f6); color:#fff; border-radius:12px; }
+.image-layer-editor.ile-annotation-tools .ile-marker-composer [data-marker-confirm]:hover:not(:disabled) { background:var(--color-primary-hover,#2563eb); }
+.image-layer-editor.ile-annotation-tools .ile-marker-composer [data-marker-confirm]:disabled { background:var(--color-surface-alt,#e5e7eb); color:var(--color-text-secondary,#64748b); opacity:.6; }
+.image-layer-editor.ile-annotation-tools .ile-marker-composer [data-marker-confirm] svg { stroke-linecap:round; stroke-linejoin:round; }
+.image-layer-editor.ile-annotation-tools .ile-marker-attachment button { background:var(--color-surface,#fff); color:var(--color-text,#1f2937); }
+.image-layer-editor.ile-smart-edit :is(.ile-toolbar,.ile-options,.image-smart-edit-input,.sys-select-trigger) { border-radius:12px; }
+.image-layer-editor.ile-smart-edit .ile-toolbar button { border-radius:9px; }
+.image-layer-editor.ile-smart-edit .ile-toolbar button:is(:hover,[aria-pressed=true]) { background:var(--color-primary-soft,#eff6ff); color:var(--color-primary,#3b82f6); box-shadow:none; }
+.ile-region-suggestions { display:flex; flex-wrap:wrap; align-items:center; gap:8px; font-size:13px; }
+.ile-region-suggestions [data-region-candidate], .image-layer-editor.ile-annotation-tools .ile-region-suggestions [data-region-candidate] {
+    width:auto; min-width:0; max-width:100%; height:auto; min-height:27px; white-space:normal; overflow-wrap:anywhere;
+    padding:4px 10px; border:0; border-radius:7px;
+    background:var(--color-surface); color:var(--color-text); font:inherit; line-height:1.4; cursor:pointer;
+}
+.prompt-reference-viewer .ile-region-suggestions button[data-region-candidate]:not(:disabled)[aria-pressed=true],
+.image-layer-editor.ile-annotation-tools .ile-marker-editor .ile-region-suggestions button[data-region-candidate]:not(:disabled)[aria-pressed=true] {
+    background:var(--color-primary-soft); color:var(--color-primary-soft-text);
+}
+
+.prompt-reference-viewer .ile-region-suggestions button[data-region-candidate][aria-pressed=false]:not(:disabled):hover,
+.image-layer-editor.ile-annotation-tools .ile-marker-editor .ile-region-suggestions button[data-region-candidate][aria-pressed=false]:not(:disabled):hover { background:var(--color-surface-hover); color:var(--color-text); }
+.ile-region-suggestions button[data-region-candidate]:focus-visible { outline:2px solid var(--color-primary); outline-offset:1px; }
+.image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-heading [data-marker-confirm] {
+    width:28px; height:28px; min-height:28px; border-radius:7px;
+}
+.image-layer-editor.ile-annotation-tools .ile-marker-composer .ile-marker-heading [data-marker-confirm] svg { width:16px; height:16px; }
+.ile-region-suggestions[hidden] { display:none; }
+
+.ile-region-suggestions:has([data-original-text]) { max-height:130px; align-content:flex-start; overflow-y:auto; }
+.ile-region-originals { flex:1 0 100%; min-width:0; color:var(--color-text); }
+.ile-region-originals summary { width:fit-content; cursor:pointer; color:var(--color-primary); }
+.ile-region-originals p { margin:6px 0; white-space:pre-wrap; overflow-wrap:anywhere; user-select:text; }
+
+.reference-whole-prompt .reference-marker-rows .reference-marker-row.is-multi-selected > button:first-child {
+    background:var(--color-primary-soft); color:var(--color-primary-soft-text);
+}

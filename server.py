@@ -17,6 +17,7 @@ import argparse
 import secrets
 import continuation
 import video_edit
+import native_edit
 import posters
 import work_library
 import scheduling
@@ -39,10 +40,11 @@ import sys
 import threading
 import time
 import uuid
+from itertools import islice
 from pathlib import Path
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -58,6 +60,28 @@ HISTORY_FILE = tr.ROOT / "history.jsonl"
 DEVICE = {key: tr.GPU.get(key) for key in ("name", "cc", "mb")}
 DEVICE["budget"] = hw.installed(tr.MODELS_DIR, tr.GPU)["budget"]
 predictor = runtime.Estimator(tr.ROOT / "runtime_stats.jsonl", DEVICE, HISTORY_FILE)
+
+
+def history_records():
+    try:
+        with HISTORY_FILE.open(encoding="utf-8", errors="replace") as file:
+            for line in file:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    yield row
+    except FileNotFoundError:
+        return
+
+
+def output_available(record):
+    if record.get("status") != "done":
+        return False
+    result = record.get("result")
+    path = result.get("path") if isinstance(result, dict) else None
+    return isinstance(path, str) and bool(path) and Path(path).is_file()
 
 
 def public_estimate(f):
@@ -370,7 +394,7 @@ class Task:
 class Queue:
     """单线程串行队列 —— 一次只跑一个渲染，避免显存打架。
     支持定时：任务带 scheduled_at（Unix 时间戳），到点才开始跑。
-    排队任务持久化到 queue.json，服务重启/电脑重启后自动恢复。
+    待处理任务保存在 queue.json，已结束的任务保存在 history.jsonl。
     """
 
     STATE_FILE = tr.ROOT / "queue.json"
@@ -378,6 +402,8 @@ class Queue:
     def __init__(self):
         self._lock = threading.Lock()
         self._tasks: dict = {}
+        self._archive = {}
+        self._unarchived = {}
         self._order: list = []
         self._queue: list = []
         self._paused = False          # 手动暂停整个队列
@@ -388,66 +414,69 @@ class Queue:
     # ---------------- 持久化 ----------------
 
     def _persist(self):
-        """把「还在排队」的任务写盘。加锁后调用。
-
-        running 的任务也写盘：若服务在生成中途重启，重启后会自动重跑，
-        不会把用户排的任务弄丢。
-        """
-        pend = []
-        for tid in self._queue:
-            t = self._tasks.get(tid)
-            if not t or t.status not in ("queued", "running"):
-                continue
-            pend.append({
-                "id": t.id, "mode": t.mode, "params": t.params, "submission": t.submission,
-                "created": t.created, "scheduled_at": t.scheduled_at,
-            })
-        # 正在跑的任务已从 _queue 取出，单独补上
-        for t in self._tasks.values():
-            if t.status == "running" and t.id not in self._queue:
-                pend.append({
-                    "id": t.id, "mode": t.mode, "params": t.params, "submission": t.submission,
-                    "created": t.created, "scheduled_at": t.scheduled_at,
-                })
+        """在持有队列锁时保存尚未归档的任务，运行中的任务重启后会重跑。"""
+        pending_ids = dict.fromkeys([*self._queue, *self._tasks])
+        pend = [
+            dict(id=t.id, mode=t.mode, params=t.params, submission=t.submission,
+                 created=t.created, scheduled_at=t.scheduled_at)
+            for t in (self._tasks[tid] for tid in pending_ids)
+        ]
         try:
             tmp = self.STATE_FILE.with_suffix(".json.tmp")
             tmp.write_text(
-                json.dumps({"paused": self._paused, "pending": pend},
+                json.dumps({"paused": self._paused, "pending": pend,
+                            "unarchived": list(self._unarchived.values())},
                            ensure_ascii=False, indent=1),
                 encoding="utf-8",
             )
             tmp.replace(self.STATE_FILE)
         except OSError:
-            pass    # 写盘失败不影响生成
+            logging.exception("Failed to persist the render queue")
 
     def _restore(self):
-        """启动时读回排队任务。素材路径失效的任务会被跳过并记录。"""
-        if not self.STATE_FILE.exists():
-            return
+        """恢复任务历史和待处理任务，避免重跑已经归档的任务。"""
+        for rec in history_records():
+            if (isinstance(rec.get("id"), str) and isinstance(rec.get("params"), dict)
+                    and isinstance(rec.get("created"), (int, float))
+                    and rec.get("status") in ("done", "failed", "cancelled")):
+                self._archive[rec["id"]] = rec
         try:
             data = json.loads(self.STATE_FILE.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return
+            data = {}
+        if not isinstance(data, dict):
+            data = {}
         self._paused = bool(data.get("paused"))
+        for rec in data.get("unarchived", []):
+            if rec["id"] not in self._archive:
+                self._archive[rec["id"]] = rec
+                if not self._save_history(rec):
+                    self._unarchived[rec["id"]] = rec
         dropped = 0
         for rec in data.get("pending", []):
             try:
                 t = Task(rec["mode"], rec["params"],
                          float(rec.get("scheduled_at") or 0))
+                t.created = float(rec.get("created") or t.created)
             except (KeyError, TypeError, ValueError):
                 dropped += 1
                 continue
             t.submission = rec.get("submission")
             t.id = rec.get("id") or t.id
-            t.created = float(rec.get("created") or t.created)
+            if t.id in self._archive or t.id in self._tasks:
+                continue
             self._tasks[t.id] = t
-            self._order.append(t.id)
             self._queue.append(t.id)
         if dropped:
             print(f"[queue] 恢复时跳过 {dropped} 条损坏记录")
+        created = {tid: rec["created"] for tid, rec in self._archive.items()}
+        created.update((tid, t.created) for tid, t in self._tasks.items())
+        self._order = sorted(created, key=created.get)
 
     def submit(self, mode: str, params: dict, scheduled_at: float = 0.0) -> Task:
         t = Task(mode, params, scheduled_at)
+        if studio_bridge is not None and studio_bridge.external_id.get():
+            t.id = studio_bridge.external_id.get()
         t.submission = public_estimate(predictor.estimate(params))
         with self._lock:
             required = [*params.get("refs", []), params.get("first_frame"), params.get("last_frame")]
@@ -462,10 +491,41 @@ class Queue:
     def get(self, tid: str) -> Optional[Task]:
         return self._tasks.get(tid)
 
-    def list(self, limit: int = 100) -> list:
+    def _snapshot(self, tid: str):
+        t = self._tasks.get(tid)
+        rec = t.to_dict() if t else self._archive.get(tid)
+        if rec is not None:
+            return dict(rec, output_available=output_available(rec))
+
+    def detail(self, tid: str):
         with self._lock:
-            ids = self._order[-limit:][::-1]
-            return [self._tasks[i].to_dict() for i in ids if i in self._tasks]
+            return self._snapshot(tid)
+
+    def list(self, limit: int = 100) -> list:
+        return self.page(limit)[0]
+
+    def page(self, limit: int, offset: int = 0, include_active: bool = False):
+        with self._lock:
+            if include_active:
+                ids = []
+                archived = 0
+                active = 0
+                end = min(offset + limit, len(self._archive))
+                for tid in reversed(self._order):
+                    if tid in self._tasks:
+                        ids.append(tid)
+                        active += 1
+                    elif archived < end:
+                        if archived >= offset:
+                            ids.append(tid)
+                        archived += 1
+                    if active == len(self._tasks) and archived == end:
+                        break
+                total = len(self._archive)
+            else:
+                total = len(self._order)
+                ids = reversed(self._order[max(0, total - offset - limit):max(0, total - offset)])
+            return [self._snapshot(tid) for tid in ids], total > offset + limit
 
     def set_paused(self, paused: bool):
         with self._lock:
@@ -476,20 +536,19 @@ class Queue:
         return self._paused
 
     def cancel(self, tid: str) -> bool:
-        t = self._tasks.get(tid)
-        if not t:
-            return False
         with self._lock:
+            t = self.get(tid)
+            if not t:
+                return False
             if t.status == "queued":
-                if tid in self._queue:
-                    self._queue.remove(tid)
                 t.status = "cancelled"
                 t.finished = time.time()
-                self._persist()
+                self._queue.remove(tid)
+                self._finish(t)
                 return True
-        if t.status == "running":
-            t.cancel.set()
-            return True
+            if t.status == "running":
+                t.cancel.set()
+                return True
         return False
 
     def _prepare(self, t, gpu):
@@ -577,7 +636,6 @@ class Queue:
             self._run(t)
 
     def _run(self, t: Task):
-        t.forecast = predictor.estimate(t.params)
         t.started = time.time()
         t.status = "running"
         t.stage = ""
@@ -608,6 +666,7 @@ class Queue:
             t.progress = line
 
         try:
+            t.forecast = predictor.estimate(t.params)
             res = self._dispatch(t, on_line)
             t.finished = time.time()
             out = res.out_path
@@ -626,30 +685,29 @@ class Queue:
                     "seconds": round(res.seconds, 1),
                     "size": p.stat().st_size,
                 }
-                t.status = "done"
+                status = "done"
                 t.clock.observe("saved", 0, t.finished, t.steps)
                 if t.stage and t.stage_started:
                     t.stage_times[t.stage] = round(t.stage_times.get(t.stage, 0) + t.finished - t.stage_started, 3)
                     t.stage_started = 0
-                self._save_history(t)
             else:
-                t.status = "cancelled" if t.cancel.is_set() else "failed"
+                status = "cancelled" if t.cancel.is_set() else "failed"
                 t.error = res.error or (
                     "未产出文件" if res.ok else "生成失败")
                 t.result = {"stderr_tail": res.stderr_tail[-3000:]}
         except HTTPException as e:
-            t.status = "failed"
+            status = "failed"
             t.error = str(e.detail)
             t.finished = time.time()
         except Exception as e:
-            t.status = "failed"
+            status = "failed"
             t.error = f"{type(e).__name__}: {e}"
             t.finished = time.time()
 
-        t.record_runtime()
-        # 任务已出队，刷新落盘状态（避免重启后被当成待跑任务恢复）
         with self._lock:
-            self._persist()
+            t.status = status
+            self._finish(t)
+        t.record_runtime()
 
     def _dispatch(self, t: Task, on_line) -> tr.RenderResult:
         p = t.params
@@ -657,6 +715,10 @@ class Queue:
         mode = t.mode
 
         if mode == "continuation":
+            if p.get("edit_version") == 2:
+                return native_edit.render(continuation_source(p["source"]), p, assets.list(), on_line, t.cancel)
+            if p.get("edit_version") not in (None, 0, 1):
+                raise ValueError("不支持的编辑版本，请更新工作台")
             if p.get("edit_version"):
                 def start_part(index):
                     t.edit_part = index
@@ -669,10 +731,6 @@ class Queue:
                 split=p.get("split_frame"), resume=p.get("resume_frame"), seed=p["seed"], lora=p["lora"],
                 overlap=p.get("overlap_frames", 0),
                 family=p.get("family"), fidelity=p.get("fidelity", "fast"), cancel_flag=t.cancel)
-
-        if mode == "image":
-            raise HTTPException(
-                400, "未安装出图模型（image DiT），请使用视频模式")
 
         if mode == "t2v":
             return tr.run_t2v(
@@ -703,33 +761,40 @@ class Queue:
                 lora=p.get("lora", "turbo8"),
                 fidelity=p.get("fidelity", "fast"), **kw)
 
-        if mode == "image":
-            ref = assets.get(p["ref"]) if p.get("ref") else None
-            return tr.run_image(
-                p["prompt"], ref=ref["path"] if ref else None,
-                ref_size=p.get("ref_size", "640x768"),
-                size=tuple(p.get("size", (1728, 2368))),
-                seed=p.get("seed", -1),
-                fidelity=p.get("fidelity", "fast"), **kw)
-
         raise HTTPException(400, f"未知模式: {mode}")
 
-    def _save_history(self, t: Task):
+    def _finish(self, t: Task):
+        """在持有队列锁时先写历史，再从待处理状态移除。"""
+        rec = t.to_dict()
+        if not self._save_history(rec):
+            self._unarchived[t.id] = rec
+        self._archive[t.id] = rec
+        del self._tasks[t.id]
+        self._persist()
+
+    @staticmethod
+    def _save_history(rec: dict):
         try:
-            rec = t.to_dict()
             with open(HISTORY_FILE, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        except Exception:
-            pass
+            return True
+        except OSError:
+            logging.exception("Failed to archive render task %s", rec["id"])
+            return False
 
 
+if __name__ == "__main__" and sys.platform == "win32" and Path(__file__).with_name("shared_worker.py").is_file():
+    import shared_worker
+    _worker_lock = shared_worker.acquire()
+    if shared_worker.listening(int(sys.argv[sys.argv.index("--listen")+1].rsplit(":",1)[1]) if "--listen" in sys.argv else 8080):
+        raise SystemExit("Port already in use")
 queue = Queue()
 
 
 # ================================================================ 请求模型
 
 class SubmitReq(BaseModel):
-    mode: str = Field(..., pattern="^(t2v|ref2va|fl2va|image)$")
+    mode: str = Field(..., pattern="^(t2v|ref2va|fl2va)$")
     prompt: str = Field(..., min_length=1)
     size: Optional[list] = None
     frames: int = 73
@@ -741,8 +806,6 @@ class SubmitReq(BaseModel):
     refs: list = []
     first_frame: Optional[str] = None
     last_frame: Optional[str] = None
-    ref: Optional[str] = None
-    ref_size: str = "640x768"
     # 定时：ISO 字符串（如 "2026-12-05T18:30"）或 Unix 时间戳；空 = 立即生成
     scheduled_at: Optional[str] = None
     release_vram: bool = False
@@ -907,19 +970,17 @@ def generation_model(mode, req, *, prefer_pika=False, editing=False):
 @app.post("/api/submit")
 def submit(req: SubmitReq):
     params = req.model_dump()
-    if req.mode != "image":
-        mode = "ref2va" if req.mode=="ref2va" else "fl2va"
-        params.update(generation_model(mode, req))
+    mode = "ref2va" if req.mode=="ref2va" else "fl2va"
+    params.update(generation_model(mode, req))
     params["original_prompt"] = req.prompt
     if req.seed == -1:
         params["seed"] = secrets.randbelow(2147483647)
     params.pop("scheduled_at", None)
     if params.get("size"):
-        if len(req.size) != 2 or any(x < 32 or x > 4096 for x in req.size):
+        if len(params["size"]) != 2 or any(type(x) is not int or x < 32 or x > 4096 for x in params["size"]):
             raise HTTPException(400, "宽高须在 32 到 4096 之间")
-        params["size"] = list(tr.snap_size(*req.size))
-    if req.mode != "image":
-        params["frames"] = max(5, tr.snap_frames(req.frames))
+        params["size"] = list(tr.snap_size(*params["size"]))
+    params["frames"] = max(5, tr.snap_frames(req.frames))
     # 参考生视频：把 @图N 标签按本次选中顺序翻译成 <Picture N> / <Video N> / <Audio N>
     library = assets.list()
     by_id = {a["id"]: a for a in library}
@@ -999,6 +1060,7 @@ def continuation_info(name: str):
     clip = continuation_clip(name)
     installed = hw.installed(tr.MODELS_DIR, tr.GPU)
     return {**source_edit_state(name), "frames": clip.frames, "fps": continuation.FPS, "video_edit": True, "supports_replace": True, "edge_overlap": True,
+            "source_reference_control": True,
             "width": clip.width, "height": clip.height, "audio": clip.audio,
             "installed": {**{key: installed[key] for key in ("models", "missing", "adapters")},
                           "edit_turbo": list(tr.EDIT_TURBO)},
@@ -1006,7 +1068,34 @@ def continuation_info(name: str):
             "render_stops": continuation.RENDER_STOPS}
 
 
+def edit_limits(engine):
+    # Local H3 declares no additional reference duration bounds.
+    return {}
+
+
+@app.get("/api/video-timeline/{name}")
+def video_timeline(name: str):
+    try:
+        index = native_edit.probe(continuation_source(name))
+    except (ValueError, OSError, KeyError, subprocess.SubprocessError) as exc:
+        raise HTTPException(422, f"无法读取原片：{exc}") from exc
+    installed = hw.installed(tr.MODELS_DIR, tr.GPU)
+    return dict(index=index, **source_edit_state(name), render_stops=continuation.RENDER_STOPS,
+                limits={k:edit_limits(k) for k in ("ref2va","fl2va")},
+                installed={**{k:installed[k] for k in ("models","missing","adapters")},
+                           "edit_turbo":list(tr.EDIT_TURBO)})
+
+
 class EditReq(BaseModel):
+    edit_version: int = Field(1, ge=1, le=2, strict=True)
+    version: str = ""
+    reference: str = Field("image", pattern="^(image|video)$")
+    insert: bool = Field(False, strict=True)
+    locations: list[str] = Field(default_factory=list)
+    operation_id: str = Field("", max_length=80)
+    anchors: Optional[list[tuple[str,int]]] = None
+    start_us: Optional[int] = Field(None, strict=True)
+    end_us: Optional[int] = Field(None, strict=True)
     source: str
     direction: str = Field(pattern="^(whole|before|after|middle|replace)$")
     engine: str = Field(pattern="^(ref2va|fl2va)$")
@@ -1017,6 +1106,7 @@ class EditReq(BaseModel):
     segment_budget: int = Field(0, ge=0, le=0, strict=True)
     cuts: list[int] = Field(default_factory=list)
     auto_anchor: bool = True
+    reference_source: Optional[bool] = None
     extend_side: str = Field("after", pattern="^(before|after)$")
     sound: str = Field("preserve", pattern="^(preserve|generate|mute)$")
     refs: list[str] = Field(default_factory=list)
@@ -1028,8 +1118,39 @@ class EditReq(BaseModel):
     seed: int = Field(-1, ge=-1, le=2147483647)
 
 
+_edit_submission = threading.Lock()
+
+
 @app.post("/api/video-edit")
 def submit_edit(req: EditReq):
+    if req.edit_version == 2:
+        p = req.model_dump()
+        p.update(generation_model(req.engine, req, editing=True))
+        p.update(mode="continuation", original_prompt=req.prompt.strip(), audio="none", sound="preserve",
+                 seed=secrets.randbelow(2147483647) if req.seed == -1 else req.seed)
+        if req.frames not in continuation.RENDER_STOPS or req.keep_length:
+            raise HTTPException(400,"无效的生成档位或旧版时长设置")
+        try:
+            index = native_edit.probe(continuation_source(req.source))
+            native_edit.prepare(index,p,assets.list(),edit_limits(req.engine))
+            boundaries = index["frames"] + [index["duration"]]
+            if ((req.start_us is not None and req.start_us != boundaries[req.start]) or
+                (req.end_us is not None and req.end_us != boundaries[req.end]) or
+                (req.anchors is not None and req.anchors != p["anchors"])):
+                raise ValueError("参考角色或源帧时间已变化，请重新打开")
+        except (ValueError, OSError, KeyError, subprocess.SubprocessError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+        with _edit_submission:
+            if req.operation_id:
+                with queue._lock:
+                    for tid in reversed(queue._order):
+                        task = queue._tasks.get(tid)
+                        previous = task.params if task else queue._archive[tid]["params"]
+                        if previous.get("operation_id") == req.operation_id:
+                            if previous.get("version") != req.version or previous.get("source") != req.source:
+                                raise HTTPException(409,"提交编号已用于另一作品")
+                            return {"task":queue._snapshot(tid)}
+            return {"task":queue.submit("continuation",p).to_dict()}
     clip = continuation_clip(req.source)
     p = req.model_dump()
     p.update(generation_model(req.engine, req, prefer_pika=True, editing=True))
@@ -1102,14 +1223,16 @@ def queue_state():
 @app.post("/api/tasks/{tid}/reschedule")
 def reschedule(tid: str, body: dict):
     """改某个排队中任务的开始时间。"""
-    t = queue.get(tid)
-    if not t:
-        raise HTTPException(404, "任务不存在")
     ts = _parse_schedule(body.get("scheduled_at"))
     idle = body.get("idle_minutes", 0)
     if type(idle) is not int or not 0 <= idle <= 240 or (ts and idle):
         raise HTTPException(400, "开始条件无效")
     with queue._lock:
+        t = queue.get(tid)
+        if not t:
+            if tid in queue._archive:
+                raise HTTPException(400, "只有排队中的任务能改时间")
+            raise HTTPException(404, "任务不存在")
         if t.status != "queued":
             raise HTTPException(400, "只有排队中的任务能改时间")
         t.scheduled_at = ts
@@ -1122,16 +1245,18 @@ def reschedule(tid: str, body: dict):
 
 
 @app.get("/api/tasks")
-def tasks(limit: int = 100):
-    return {"tasks": queue.list(limit)}
+def tasks(limit: Annotated[int, Query(ge=1)] = 100,
+          offset: Annotated[int, Query(ge=0)] = 0, include_active: bool = False):
+    rows, has_more = queue.page(limit, offset, include_active)
+    return {"tasks": rows, "has_more": has_more}
 
 
 @app.get("/api/tasks/{tid}")
 def task_detail(tid: str):
-    t = queue.get(tid)
-    if not t:
+    record = queue.detail(tid)
+    if record is None:
         raise HTTPException(404, "任务不存在")
-    return {"task": t.to_dict()}
+    return {"task": record}
 
 
 @app.post("/api/tasks/{tid}/cancel")
@@ -1157,22 +1282,9 @@ async def events():
 
 
 @app.get("/api/history")
-def history(limit: int = 200, compact: bool = False):
-    recs = []
-    if HISTORY_FILE.exists():
-        for line in HISTORY_FILE.read_text(encoding="utf-8", errors="replace").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                recs.append(json.loads(line))
-            except Exception:
-                pass
-    recs = recs[-limit:][::-1]
-    # 只保留文件还在的
-    recs = [r for r in recs
-            if r.get("result", {}).get("path")
-            and Path(r["result"]["path"]).exists()]
+def history(limit: Annotated[int, Query(ge=1)] = 200, compact: bool = False):
+    newest = reversed(list(history_records()))
+    recs = list(islice(filter(output_available, newest), limit))
     if compact:
         for record in recs:
             record.pop("log_tail", None)
@@ -1293,6 +1405,14 @@ def main():
     print("=" * 56)
     uvicorn.run(app, host=host, port=port, log_level="info")
 
+
+# Some installations supply a private integration alongside the workbench.
+# Keep the standalone distribution usable without that optional module.
+if Path(__file__).with_name("studio_bridge.py").is_file():
+    import studio_bridge
+    studio_bridge.install(sys.modules[__name__])
+else:
+    studio_bridge = None
 
 if __name__ == "__main__":
     main()

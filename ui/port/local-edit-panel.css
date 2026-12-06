@@ -1,0 +1,244 @@
+.local-edit-dialog {
+    --le-bg: var(--color-surface, #fff);
+    --le-text: var(--color-text, #1f2937);
+    --le-muted: var(--color-text-secondary, #64748b);
+    --le-border: var(--color-border-strong, #d1d5db);
+    /* 画布底板：浅色仍是纯白（--color-surface-raised 浅色值就是 #ffffff，
+       零视觉漂移），深色自动落到 #101013，画布与对话框面板有一层可分辨的层次。 */
+    --le-canvas: var(--color-surface-raised, #fff);
+    box-sizing: border-box; width: min(1800px, 98vw); height: min(1200px, 96dvh);
+    max-width: none; max-height: none; padding: 0; border: 1px solid var(--le-border);
+    border-radius: 12px; background: var(--le-bg); color: var(--le-text);
+    font: 14px/1.5 var(--font-ui, sans-serif); overflow: hidden;
+}
+.local-edit-dialog[open] { display: flex; flex-direction: column; margin: auto; }
+.local-edit-dialog::backdrop { background: rgb(10 15 25 / .55); }
+.local-edit-dialog * { box-sizing: border-box; }
+.local-edit-dialog [hidden] { display: none !important; }
+.local-edit-dialog header { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px 4px; }
+.local-edit-dialog > header { position:absolute; top:8px; right:12px; z-index:3; padding:0; justify-content:flex-end; }
+.local-edit-dialog > .le-modes { margin-top:8px; max-width:calc(100% - 104px); }
+.local-edit-dialog header strong { font-size: 16px; font-weight: 650; }
+.local-edit-dialog header span { margin-left: 12px; font-size: 12px; color: var(--le-muted); }
+.local-edit-dialog button, .local-edit-dialog select, .le-layer-menu summary {
+    font: inherit; color: inherit; background: var(--le-bg); border: 1px solid var(--le-border);
+    border-radius: 6px; min-height: 34px; padding: 5px 10px; cursor: pointer; white-space: nowrap;
+}
+.local-edit-dialog button:hover:not(:disabled), .le-layer-menu summary:hover { background: var(--color-surface-hover, #f3f4f6); }
+.local-edit-dialog button[aria-pressed=true] { background: var(--color-primary-soft, #eff6ff); color: var(--color-primary-soft-text, #1d4ed8); border-color: var(--color-primary, #3b82f6); }
+.local-edit-dialog button:disabled { opacity: .45; cursor: default; }
+
+/* 工具栏里这些按钮的选中态已经由 aria-pressed 的底色写清楚了，外圈焦点框只会变成残留。
+   鼠标点过某个工具、再用 X / B / E 之类的快捷键切走时，浏览器会把这个「鼠标点出来的焦点」
+   当成键盘焦点，在按钮外面亮起一圈蓝框 —— 用户看到的就是「切换后还留着一圈外边」。
+   只关掉工具栏按钮的，表单控件与底部按钮的键盘焦点框照旧保留。 */
+.local-edit-dialog :is(.le-modes, .iw-tools, .le-tools, .le-shapes, .le-edit-history, .iep-history) :is(button, summary):focus,
+.local-edit-dialog :is(.le-modes, .iw-tools, .le-tools, .le-shapes, .le-edit-history, .iep-history) :is(button, summary):focus-visible {
+    outline: 0;
+}
+.local-edit-dialog header button { border: 0; font-size: 24px; width: 36px; padding: 0; }
+.local-edit-dialog label { margin: 0; font-weight: 400; white-space: nowrap; }
+.local-edit-dialog input[type=range] { appearance: none; height: 20px; padding: 0; margin: 0; border: 0; background: transparent; box-shadow: none; cursor: ew-resize; }
+.local-edit-dialog input[type=range]::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--color-primary,#3b82f6) var(--le-range-progress,0%), var(--le-border) var(--le-range-progress,0%)); }
+.local-edit-dialog input[type=range]::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; border: 2px solid var(--color-primary,#3b82f6); background: var(--le-bg); }
+.local-edit-dialog input[type=range]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--le-border); }
+.local-edit-dialog input[type=range]::-moz-range-progress { height: 4px; background: var(--color-primary,#3b82f6); }
+.local-edit-dialog input[type=range]::-moz-range-thumb { width: 9px; height: 9px; border: 2px solid var(--color-primary,#3b82f6); border-radius: 50%; background: var(--le-bg); }
+
+.le-tools { display: flex; align-items: center; align-self: center; flex-wrap: wrap; gap: 8px; max-width: calc(100% - 24px); margin: 8px 12px 12px; padding: 6px 8px; border: 1px solid var(--le-border); border-radius: 12px; }
+.le-tools [data-tools] { display: flex; gap: 4px; }
+.le-tools label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.le-tools input[type=range] { width: 78px; }
+.le-tools output { min-width: 44px; font-variant-numeric: tabular-nums; }
+.le-tools button { border-color: transparent; display: inline-flex; align-items: center; gap: 5px; }
+.le-tools button svg { width: 16px; height: 16px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.le-body { display: flex; flex: 1; min-height: 100px; min-width: 0; margin: 0 16px; }
+.le-stage { position: relative; flex: 1; min-width: 0; overflow: hidden; background: var(--le-canvas); border-radius: 6px; }
+.le-stage canvas { position:absolute; inset:0; display: block; width: 100%; height: 100%; touch-action: none; cursor: default; }
+.le-brush-cursor i { position:absolute; border:1px dashed #fff; border-radius:50%; pointer-events:none; }
+.le-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--le-muted); pointer-events:none; }
+.le-layer-menu { position: relative; }
+.le-layer-menu summary { display:inline-flex; align-items:center; gap:6px; padding:7px 10px; font-size: 13px; min-height: 30px; cursor:pointer; list-style:none; }
+.le-layer-menu summary::-webkit-details-marker { display:none; }
+.le-layer-menu summary { border-color:transparent; }
+.le-layer-menu[open] summary { background:var(--color-surface-sunken,#f8fafc); border-radius:6px; }
+.le-layer-menu > div { position: absolute; top: calc(100% + 8px); right: 0; z-index: 2; width: min(260px,calc(100vw - 40px)); padding: 14px; background: var(--le-bg); border: 1px solid var(--le-border); border-radius: 8px; box-shadow: 0 3px 8px rgb(0 0 0 / .12); display: flex; flex-direction: column; gap: 12px; }
+.le-layer-menu label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.le-layer-menu input[type=range] { width: 95px; }
+.le-layer-menu output { min-width: 36px; }
+.le-layer-menu p { margin: 0; font-size: 12px; color: var(--le-muted); }
+.local-edit-dialog footer { width: min(900px, calc(100% - 32px)); flex-shrink: 0; align-self: center; border: 1px solid var(--le-border); border-radius: 12px; margin: 4px 16px 16px; padding: 10px 12px; }
+.local-edit-dialog textarea { resize: none; width: 100%; min-height: 48px; font: inherit; border: 0; border-radius: 4px; padding: 6px 4px; background: var(--le-bg); color: inherit; }
+.local-edit-dialog textarea::placeholder { color: var(--le-muted); }
+.local-edit-dialog textarea[data-prompt]:focus, .local-edit-dialog textarea[data-prompt]:focus-visible { outline:none !important; }
+
+.le-params { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.le-params > div { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.le-params .sys-select { min-width: 72px; max-width: 210px; }
+.le-params .sys-select-value { display: flex; align-items: center; gap: 6px; }
+.le-params .sys-select-value, .le-params .sys-select-option span { color: inherit; }
+.le-params .sys-select-dropdown { z-index: 3; }
+.le-params label { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.local-edit-dialog .le-params select { width: auto; max-width: 210px; min-width: 64px; font-size: 12px; }
+.le-params span, .le-footer-actions > span { font-size: 12px; color: var(--le-muted); }
+.le-footer-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.le-save-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.local-edit-dialog .le-primary { background: var(--color-btn-primary-hover, #2563eb); color: #fff; border: 0; padding: 8px 16px; min-width: 100px; }
+.local-edit-dialog .le-primary:hover:not(:disabled) { background: var(--color-btn-primary-deep, #1d4ed8); }
+.local-edit-dialog [data-status] { margin: 4px 0 8px; font-size: 12px; }
+.local-edit-dialog [data-status]:empty { display: none; }
+.local-edit-dialog .is-error { color: var(--color-danger-text, #bd2929); }
+@media (max-width: 700px) {
+    .local-edit-dialog { width: 100vw; height: 100dvh; border-radius: 0; }
+    .local-edit-dialog header { padding: 8px 10px 0; }
+    .local-edit-dialog header span { display: block; margin: 0; }
+    .le-tools { gap: 4px; margin: 6px; max-width: calc(100% - 12px); padding: 4px; }
+    .le-tools label { gap: 3px; }
+    .le-tools input[type=range] { width: 64px; }
+    .le-body { margin: 0 6px; }
+    .local-edit-dialog footer { width: calc(100% - 12px); margin: 4px 6px 8px; padding: 8px; }
+    .le-footer-actions { flex-wrap: wrap; gap: 8px; }
+    .le-params { flex-wrap: wrap; gap: 6px; }
+    .local-edit-dialog .le-params select { max-width: 170px; }
+    .le-save-actions { margin-left: auto; }
+}
+
+.le-result-tools { display: flex; align-items: center; gap: 4px; padding-left: 6px; border-left:1px solid var(--le-border); }
+
+/* Mode menus must sit above the tool row (10) and image stage (2). */
+.le-modes { position:relative; z-index:11; display:flex; justify-content:center; flex-wrap:wrap; gap:6px; padding:8px 12px; }
+.le-modes button { display:inline-flex; align-items:center; gap:6px; border-color:transparent; }
+.le-modes svg, .le-shapes svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+/* 当前模式的入口按钮不可点，但要读得出「你在这里」，所以不跟着 disabled 一起变淡。 */
+.local-edit-dialog .le-modes button[aria-pressed=true]:disabled { opacity:.85; }
+.le-shapes { position:relative; }
+.le-shapes [data-shape-toggle] { display:flex; align-items:center; gap:5px; padding:5px 10px; min-height:34px; cursor:pointer; list-style:none; border-radius:6px; }
+.le-shapes [data-shape-toggle]::-webkit-details-marker { display:none; }
+.le-shapes.is-open > [data-shape-toggle] { background:var(--color-surface-hover); }
+.le-shapes > div { position:absolute; top:calc(100% + 6px); left:0; z-index:12; display:grid; grid-template-columns:repeat(2,minmax(80px,1fr)); padding:8px; gap:4px; background:var(--le-bg); border:1px solid var(--le-border); border-radius:10px; box-shadow:0 6px 24px #0002; }
+.le-body { position:relative; }
+.le-inline-compare { position:absolute; inset:0; z-index:15; overflow:hidden; background:var(--color-surface-sunken,#f8fafc); }
+.le-editor-host { display:flex; flex:1; min-width:0; min-height:0; }
+.local-edit-dialog .iteration-workbench.image-editor-panel.is-hosted { --iw-bg-root:var(--le-bg); --iw-bg-header:var(--le-bg); --iw-bg-tools:var(--le-bg); --iw-bg-stage:var(--color-surface-sunken,#f8fafc); --iw-bg-input:var(--le-bg); --iw-text:var(--le-text); --iw-text-secondary:var(--le-muted); --iw-border:var(--le-border); --iw-border-strong:var(--le-border); --iw-accent:var(--color-primary,#3b82f6); position:relative; inset:auto; width:100%; height:100%; min-width:0; min-height:0; z-index:auto; border:0; border-radius:6px; display:flex; flex-direction:column; overflow:hidden; background:var(--le-bg); color:var(--le-text); font:inherit; }
+.local-edit-dialog .is-hosted .iep-title, .local-edit-dialog .is-hosted .iep-commit-actions,
+.local-edit-dialog .is-hosted .iep-statusbar, .local-edit-dialog .is-hosted .iep-canvas-hint { display:none; }
+.local-edit-dialog .is-hosted .iw-header { display:flex; flex-direction:row; flex-wrap:wrap; align-self:center; justify-content:center; width:max-content; max-width:100%; min-height:0; margin:8px 0 12px; padding:6px; gap:6px; border:1px solid var(--le-border); border-radius:12px; background:var(--le-bg); overflow:visible; max-height:none; }
+.local-edit-dialog .is-hosted .iep-document-bar { justify-content:flex-end; min-height:32px; }
+.local-edit-dialog .is-hosted .iw-body { display:flex; flex:1; min-height:0; flex-direction:column; }
+.local-edit-dialog .is-hosted .iw-stage { flex:1; min-height:0; width:100%; max-width:none; padding:0; border-radius:6px; }
+.local-edit-dialog .is-hosted .iw-stage-inner { height:100%; }
+.local-edit-dialog .is-hosted .iw-tools { width:auto; flex:none; display:flex; flex-wrap:wrap; flex-direction:row; align-items:center; justify-content:center; padding:0; gap:4px; overflow:visible; z-index:10; border:0; background:transparent; }
+.local-edit-dialog .is-hosted .iw-tool-btn, .local-edit-dialog .is-hosted .iep-command { display:inline-flex; align-items:center; justify-content:center; width:auto; min-height:34px; height:auto; padding:5px 10px; gap:5px; flex-direction:row; border:1px solid transparent; border-radius:6px; font:inherit; color:var(--le-text); background:transparent; }
+.local-edit-dialog .is-hosted .iw-tool-btn.is-active { background:var(--color-primary-soft,#eff6ff); color:var(--color-primary-soft-text,#1d4ed8); border-color:var(--color-primary,#3b82f6); }
+.local-edit-dialog .is-hosted .workbench-rail-icon, .local-edit-dialog .is-hosted .iep-command svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.local-edit-dialog .is-hosted .workbench-rail-label, .local-edit-dialog .is-hosted .iep-command span { display:inline; font:inherit; }
+.local-edit-dialog .is-hosted .iep-color-presets { display:none; }
+
+
+.local-edit-dialog .is-hosted .iep-history .iw-tool-btn { width:auto; min-height:34px; height:auto; }
+.local-edit-dialog .is-hosted .iep-history .iw-tool-btn .workbench-rail-label { display:inline; }
+.local-edit-dialog .le-edit-history { display:flex; flex-wrap:wrap; align-items:center; gap:4px; border:0; padding:0; margin:0; }
+.local-edit-dialog .le-edit-history button { display:inline-flex; align-items:center; justify-content:center; gap:5px; width:auto; min-height:34px; height:auto; padding:5px 10px; border:1px solid transparent; border-radius:6px; background:transparent; font:inherit; color:var(--le-text); }
+.local-edit-dialog .le-edit-history button:disabled { opacity:.45; cursor:default; }
+.local-edit-dialog .is-hosted .iep-host-tools [data-iw-editor-tool=select] .workbench-rail-label,
+.local-edit-dialog .is-hosted .iep-host-tools [data-iw-editor-tool=pan] .workbench-rail-label { display:none; }
+/* 复位 / 快捷键常驻按钮的容器（挂在 .iep-history 里）。 */
+.local-edit-dialog .is-hosted .iep-host-extras { display:flex; align-items:center; justify-content:flex-end; gap:4px; }
+/* 每个工具的参数都在顶栏这一行里（颜色、大小、描边颜色、描边宽度、不透明度），
+   与蒙版编辑器工具栏同一套外观；只有裁切工具把它换成顶栏里的比例 / 背景。
+   箭头会一次带出 5 个控件，所以这一行的滑条与间距都比「样式」菜单时期更紧凑，
+   保证 1366px 以上宽度仍是一排。 */
+.local-edit-dialog .is-hosted .iep-host-quick { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:3px; }
+.local-edit-dialog .is-hosted .iep-host-quick .iw-top-field { height:34px; gap:5px; }
+.local-edit-dialog .is-hosted .iw-header .iep-host-quick input[type=range] { --le-range-progress:var(--iep-range-progress,0%); display:block; flex:0 0 64px; width:64px; min-width:0; }
+/* The hosted shape picker is the same pill as the mask editor toolbar. */
+.local-edit-dialog .is-hosted .iep-host-shapes > summary { display:inline-flex; align-items:center; gap:5px; padding:5px 10px; min-height:34px; margin:0; border:1px solid transparent; border-radius:6px; list-style:none; cursor:pointer; color:var(--le-text); }
+.local-edit-dialog .is-hosted .iep-host-shapes > summary::-webkit-details-marker { display:none; }
+.local-edit-dialog .is-hosted .iep-host-shapes > summary:hover { background:var(--color-surface-hover,#f3f4f6); }
+.local-edit-dialog .is-hosted .iep-host-shapes[open] > summary { background:var(--color-surface-hover,#f3f4f6); }
+.local-edit-dialog .is-hosted .iep-host-shapes > summary.is-active { background:var(--color-primary-soft,#eff6ff); color:var(--color-primary-soft-text,#1d4ed8); border-color:var(--color-primary,#3b82f6); }
+.local-edit-dialog .is-hosted .iep-host-shapes > summary svg { width:16px; height:16px; flex:0 0 16px; }
+
+.local-edit-dialog .is-hosted .iep-document-actions, .local-edit-dialog .is-hosted .iep-history { flex:none; gap:4px; margin:0; padding:0; border:0; }
+.local-edit-dialog .is-hosted [data-iep-action=help] { width:34px; padding:5px; }
+.local-edit-dialog .is-hosted [data-iep-action=help] span, .local-edit-dialog .is-hosted .iw-top-mode { display:none; }
+.local-edit-dialog .is-hosted .iw-editor-topbar { display:flex; flex:0 1 auto; width:auto; justify-content:center; flex-wrap:wrap; min-height:0; max-height:none; padding:0; gap:8px; border:0; background:transparent; overflow:visible; }
+.local-edit-dialog .is-hosted .iw-top-field { gap:6px; height:34px; }
+.local-edit-dialog .is-hosted .iw-top-label { font-size:12px; color:var(--le-text); }
+.local-edit-dialog .is-hosted .iw-top-number { border-color:transparent; border-radius:6px; font-size:12px; font-variant-numeric:tabular-nums; }
+.local-edit-dialog .is-hosted .iw-top-number:hover { border-color:var(--le-border); }
+.local-edit-dialog .is-hosted .iw-top-select-trigger { min-height:34px; border-radius:6px; }
+.local-edit-dialog .is-hosted .iw-top-select-dropdown { padding:8px; border-radius:10px; box-shadow:0 6px 24px #0002; }
+.local-edit-dialog .is-hosted .iw-editor-topbar input[type=range] { --le-range-progress:var(--iep-range-progress,0%); display:block; flex:0 0 78px; width:78px; min-width:0; }
+@media(max-width:700px) { .le-modes { gap:2px; padding:4px; } .le-modes button { padding:5px 7px; font-size:12px; } .local-edit-dialog .is-hosted .iw-tools { gap:0; } .local-edit-dialog .is-hosted .iw-tool-btn { padding:4px; } }
+
+/* Shared annotation palette: a separate color tool and a single dismissible popover. */
+.image-editor-panel .iep-palette { display:none; }
+.local-edit-dialog .is-hosted .iep-palette { display:grid; grid-template-columns:repeat(7,1fr); gap:10px; padding:4px; }
+.local-edit-dialog .is-hosted .iep-palette button { width:32px; height:32px; min-height:32px; padding:0; border:1px solid #0002; border-radius:50%; background:var(--iep-swatch); box-shadow:0 1px 3px #0002; }
+.local-edit-dialog .is-hosted .iep-palette button[aria-pressed=true] { outline:2px solid var(--color-primary,#3b82f6); outline-offset:3px; }
+.local-edit-dialog .is-hosted .iep-palette .iep-custom-color { background:conic-gradient(red,#ff0,#0f0,#0ff,#00f,#f0f,red); }
+.local-edit-dialog .is-hosted .iep-color-picker { padding:12px; border-radius:16px; background:var(--le-bg); border-color:var(--le-border); box-shadow:0 6px 24px #0002; }
+.local-edit-dialog .is-hosted .iep-color-picker-head,
+.local-edit-dialog .is-hosted .iep-color-trigger > svg,
+.local-edit-dialog .is-hosted .iep-host-color > .iw-top-label,
+.local-edit-dialog .is-hosted .iw-top-select-chevron { display:none; }
+.local-edit-dialog .is-hosted .iep-host-quick .iep-host-color { padding:0; border:0; }
+/* The swatch matches the other colour controls (20px) instead of a large dot. */
+.local-edit-dialog .is-hosted .iep-host-quick .iep-host-color .iep-color-trigger { width:34px; height:34px; padding:7px; border:0; border-radius:50%; background:transparent; }
+.local-edit-dialog .is-hosted .iep-host-quick .iep-host-color [data-iep-color-swatch] { width:20px; height:20px; border-radius:50%; box-shadow:inset 0 0 0 1px #0002; }
+.local-edit-dialog .is-hosted [data-iep-color-advanced]:not([hidden]) { margin-top:14px; }
+
+/* One persistent image surface; erase is only a transparent selection overlay. */
+.local-edit-dialog .le-body { display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+.local-edit-dialog .le-tools { grid-area:1/1; justify-self:center; }
+.local-edit-dialog .le-stage { grid-area:2/1; z-index:2; width:100%; min-height:0; }
+.local-edit-dialog[data-mode]:not([data-mode=mask]) .le-stage { visibility:hidden; pointer-events:none; }
+.local-edit-dialog.le-shared-ready .le-stage { background:transparent; }
+.local-edit-dialog .le-editor-host { display:contents; }
+.local-edit-dialog .iteration-workbench.image-editor-panel.is-hosted { display:contents; }
+.local-edit-dialog .is-hosted .iw-header { grid-area:1/1; justify-self:center; }
+.local-edit-dialog .is-hosted .iw-body { grid-area:2/1; position:relative; width:100%; min-height:0; }
+.local-edit-dialog .is-hosted .iw-stage { height:100%; background:var(--le-canvas); }
+/* 加载遮罩铺满画布，用同一层底色，避免深色下出现一块更深的闪屏。 */
+.local-edit-dialog .is-hosted .iep-loading { background:var(--le-canvas); }
+.local-edit-dialog .le-inline-compare { grid-area:2/1; position:relative; min-height:0; }
+
+/* Result-only controls replace the prompt in one visible, bounded footer row. */
+.local-edit-dialog.le-mask-editing footer { width:calc(100% - 32px); display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px 16px; }
+.le-mask-editing .le-result-tools { flex:1 1 auto; padding:0; border:0; }
+.le-mask-actions { display:flex; align-items:center; flex-wrap:wrap; gap:6px; }
+.le-mask-actions button { display:inline-flex; align-items:center; gap:5px; padding-inline:7px; border-color:transparent; font-size:13px; }
+.le-mask-editing .le-save-actions { margin-left:auto; }
+.le-mask-actions svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.le-mask-actions label { display:flex; align-items:center; gap:6px; font-size:12px; }
+.le-mask-actions input[type=range] { width:72px; }
+.le-mask-actions output { min-width:34px; font-variant-numeric:tabular-nums; }
+.le-mask-editing .le-footer-actions { display:contents; }
+.le-mask-editing [data-status] { flex-basis:100%; order:2; margin:0; }
+
+.le-comparing .le-stage { pointer-events:none; }
+.le-comparing .le-brush-cursor { display:none; }
+.local-edit-dialog .le-inline-compare { pointer-events:auto; touch-action:none; }
+@media(max-width:700px) {
+    .local-edit-dialog.le-mask-editing footer { width:calc(100% - 12px); gap:8px; }
+    .le-mask-actions { justify-content:center; gap:4px; }
+    .le-mask-editing .le-save-actions { margin-left:auto; }
+}
+
+/* A shape menu represents the active tool even while its options are collapsed. */
+.local-edit-dialog .le-shapes > [data-shape-toggle] { border:1px solid transparent; }
+.local-edit-dialog .le-shapes > [data-shape-toggle].is-active {
+    background:var(--color-primary-soft,#eff6ff);
+    color:var(--color-primary-soft-text,#1d4ed8);
+    border-color:var(--color-primary,#3b82f6);
+}
+
+.le-mask-options { display:flex; flex-wrap:wrap; align-items:center; gap:8px 16px; flex-basis:100%; border-top:1px solid var(--le-border); padding-top:6px; }
+.le-mask-options > div { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
+.le-mask-options span { font-size:12px; }
+.le-mask-options select { min-height:30px; padding:3px 5px; font-size:12px; }
+.le-gradient-tabs { display:flex; gap:2px; padding:2px; border:1px solid var(--le-border); border-radius:6px; }
+.le-gradient-tabs button { min-height:26px; padding:2px 10px; border-radius:4px; font-size:12px; }
+.le-mask-editing .le-tools { max-width:100%; }
+.le-tools [data-tools] { flex-wrap:wrap; }

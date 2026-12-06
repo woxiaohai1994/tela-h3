@@ -1,0 +1,295 @@
+#continuation {
+  --color-text: var(--text);
+  --color-text-secondary: var(--muted);
+  --color-border: var(--line);
+  --card-solid: var(--panel);
+  --color-surface: var(--panel);
+  --color-bg: var(--bg);
+  --media-glass-panel-surface: var(--panel);
+  color: var(--text);
+  background: var(--bg);
+  padding: 14px;
+}
+#continuation.light {
+  color-scheme: light;
+  --bg: #f5f4fa;
+  --panel: white;
+  --text: #282534;
+  --muted: #655f72;
+  --line: #dad7e3;
+  --accent: #7556bc;
+}
+#editSurface {
+  position: relative;
+}
+#markLayer {
+  position: absolute;
+  pointer-events: none;
+  z-index: 8;
+}
+#markLayer.waiting .ile-stage {
+  visibility: hidden;
+}
+#markLayer.waiting .image-smart-edit-tools {
+  pointer-events: none;
+}
+#markLayer .image-smart-edit-tools {
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+#markLayer .image-smart-edit-tools button {
+  color: inherit;
+}
+#continuation .video-ai-edit-options {
+  --accent: #b69aff;
+  color: var(--text);
+}
+#continuation .extendModes button[aria-pressed="true"],
+#continuation .mode-tabs-foreground {
+  background: #c5adff;
+  color: #241b34;
+}
+#continuation
+  .extendModes[data-mode-indicator-ready]
+  button[aria-pressed="true"] {
+  background: transparent;
+  color: inherit;
+}
+#continuation .extension {
+  background: #bca2ff25;
+  color: var(--text);
+  outline-color: #bca2ff;
+}
+#continuation .extendComposer {
+  margin: 14px 10px 0;
+  padding: 13px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+#continuationPrompt {
+  color: var(--text);
+  background: transparent;
+  width: 100%;
+  min-height: 50px;
+}
+.editRow,
+#frameRefs,
+#editRefs {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.editRow {
+  margin: 5px 0;
+}
+.editRow :is(select, input, button:not(.primary, .tile)) {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+#editSeed {
+  width: 104px;
+}
+#routeHint {
+  color: var(--muted);
+}
+#sendEdit,
+#editTheme {
+  margin-left: auto;
+}
+#continuation .tile {
+  width: 52px;
+  height: 52px;
+  position: relative;
+}
+.frameRef img {
+  width: 48px;
+  height: 36px;
+  object-fit: contain;
+}
+.frameRef span {
+  margin-left: 6px;
+}
+#continuation .ai-hover-frame {
+  z-index: 4;
+  pointer-events: none;
+}
+#continuation .frameTools {
+  min-height: 38px;
+  flex-wrap: wrap;
+}
+#continuation #framePosition {
+  min-width: 10em;
+  font-variant-numeric: tabular-nums;
+}
+#continuationError {
+  color: #ef777d;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #continuation[open] {
+    animation: video-editor-open 0.24s ease-out;
+  }
+}
+@media (max-width: 740px) {
+  #continuation .extendHeader {
+    grid-template-columns: 1fr auto;
+  }
+  #continuation .extendHeader .extendModes {
+    grid-column: 1/-1;
+    grid-row: 2;
+    overflow: auto;
+  }
+  #continuation .extendModes button {
+    white-space: nowrap;
+    padding-inline: 7px;
+  }
+}
+
+#continuationPrompt {
+  display: block;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 160px;
+  overflow-wrap: anywhere;
+  outline: none;
+  line-height: 1.7;
+  padding: 7px;
+  background: transparent;
+  color: var(--text);
+}
+#continuationPrompt:empty::before {
+  content: attr(placeholder);
+  color: var(--muted);
+  pointer-events: none;
+}
+#continuationPrompt .refChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--bg);
+  color: var(--text);
+  border-radius: 6px;
+  padding: 1px 5px;
+  vertical-align: middle;
+}
+#continuationPrompt .refChip img {
+  width: 25px;
+  height: 25px;
+  object-fit: cover;
+}
+#continuation.light .image-smart-edit-tools {
+  color: #24232b;
+}
+#continuation.light .image-smart-edit-tools svg {
+  color: inherit;
+}
+#continuation #markLayer .ile-canvas-manual {
+  transform: none;
+}
+
+#continuation.light
+  :is(.video-ai-edit-options, .image-smart-edit-tools, .editRow)
+  button:not(.primary, [aria-pressed="true"]) {
+  color: #302c3c;
+}
+#continuation.light .editRow button:not(.primary, [aria-pressed="true"]) {
+  background: #f1eff7;
+  border-color: #d8d4e1;
+}
+#continuation.light
+  :is(.image-smart-edit-tools, .video-ai-edit-options)
+  button
+  svg {
+  color: inherit;
+}
+#continuation.light .image-smart-edit-tools button[aria-pressed="true"] {
+  color: #6343a4;
+  background: #e8dfff;
+}
+#continuation.light .playbackSound {
+  color: #534c61;
+}
+#continuation.light #editRefs .tile {
+  color: #443654;
+  border: 1px dashed #9c90b2;
+}
+#continuation.light #continuationError {
+  color: #a02032;
+}
+#continuation .frameRef {
+  display: inline-flex;
+  align-items: center;
+}
+#continuation .frameTools .playbackSound {
+  margin-left: 6px;
+}
+
+#editParameters {
+  inset: auto;
+  margin: 0;
+  position: fixed;
+  position-anchor: --edit-summary;
+  bottom: calc(anchor(top) + 8px);
+  right: anchor(right);
+  width: 300px;
+  max-width: 90vw;
+  max-height: 65vh;
+  overflow: auto;
+  padding: 17px;
+  background: var(--panel);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  box-shadow: 0 14px 48px #0005;
+}
+#editParameters:popover-open {
+  display: grid;
+  gap: 10px;
+}
+#editSummary {
+  anchor-name: --edit-summary;
+  margin-left: auto;
+}
+#editParameters #editSeed {
+  width: 100%;
+}
+#editSize {
+  color: var(--muted);
+}
+#sendEdit {
+  margin-left: 0;
+}
+@supports not (bottom: anchor(top)) {
+  #editParameters {
+    inset: 0;
+    margin: auto;
+  }
+}
+.otherMark {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+.draggingFrames .otherMark {
+  visibility: hidden;
+}
+#framePair figcaption {
+  z-index: 1;
+  pointer-events: none;
+}
+#continuation #seekHead {
+  background: var(--accent);
+}
+#continuation #seekHead::before {
+  background: var(--accent);
+}

@@ -7,7 +7,44 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <title>Tela H3 · 视频工作台</title>
-    <link rel="stylesheet" href="/ui/style.css?v=studio60" />
+    <link rel="stylesheet" href="/ui/style.css?v=native65" />
+    <link rel="stylesheet" href="/ui/port/canvas-video-edit.css"/>
+    <link rel="stylesheet" href="/ui/port/image-annotation-tools.css"/>
+    <link rel="stylesheet" href="/ui/port/image-editor-panel.css"/>
+    <link rel="stylesheet" href="/ui/port/image-layer-editor.css"/>
+    <link rel="stylesheet" href="/ui/port/image-smart-edit.css"/>
+    <link rel="stylesheet" href="/ui/port/local-edit-panel.css"/>
+    <link rel="stylesheet" href="/ui/edit.css?v=video67"/>
+    <script defer src="/ui/port/canvas-video-timeline.js"></script>
+    <script defer src="/ui/port/anime.min.js"></script>
+    <script defer src="/ui/port/workbench-motion.js"></script>
+    <script defer src="/ui/port/canvas-edit-timeline.js"></script>
+    <script defer src="/ui/port/image-canvas-surface.js"></script>
+    <script defer src="/ui/port/crop-interaction.js"></script>
+    <script defer src="/ui/port/imageActionIcons.js"></script>
+    <script defer src="/ui/port/browser-storage.js"></script>
+    <script defer src="/ui/port/discard-changes-policy.js"></script>
+    <script defer src="/ui/port/image-editor-reference.js"></script>
+    <script defer src="/ui/port/image-editor-panel.js"></script>
+    <script defer src="/ui/port/local-edit-geometry.js"></script>
+    <script defer src="/ui/port/local-edit-mask-tools.js"></script>
+    <script defer src="/ui/port/local-edit-brush.js"></script>
+    <script defer src="/ui/port/marker-target-coordinates.js"></script>
+    <script defer src="/ui/port/image-layer-document.js"></script>
+    <script defer src="/ui/port/image-annotation-tools.js"></script>
+    <script defer src="/ui/port/image-layer-workspace.js"></script>
+    <script defer src="/ui/port/image-layer-controls.js"></script>
+    <script defer src="/ui/port/image-layer-gradient.js"></script>
+    <script defer src="/ui/port/image-layer-editor.js"></script>
+    <script defer src="/ui/port/image-editor-legacy.js"></script>
+    <script defer src="/ui/port/image-fusion-editor.js"></script>
+    <script defer src="/ui/port/image-smart-edit.js"></script>
+    <script defer src="/ui/port/image-smart-text.js"></script>
+    <script defer src="/ui/port/brush-pointer-lock.js"></script>
+    <script defer src="/ui/port/local-edit-panel.js"></script>
+    <script defer src="/ui/port/reference-prompt-fields.js"></script>
+    <script defer src="/ui/port/prompt-image-reference-document.js"></script>
+    <script defer src="/ui/port/reference-preparation.js"></script>
   </head>
   <body>
     <header class="top">
@@ -19,7 +56,7 @@
         >Tela H3</strong
       ><button class="active" data-do="home">创作</button
       ><button data-do="assets">素材库</button><span class="grow"></span
-      ><button id="gpu" data-do="gpuInfo" aria-label="查看电脑负载和已加载模型">
+      ><span data-h3-queue role="status"></span><button id="gpu" data-do="gpuInfo" aria-label="查看电脑负载和已加载模型">
         连接中</button
       ><button data-do="queue">
         <i data-i="layers"></i>任务 <span id="count">0</span></button
@@ -159,7 +196,7 @@
               ><button data-do="capture" title="提取当前帧">
                 <i data-i="camera"></i><span>提取帧</span></button
               ><div class="extendModes editChoice" id="compareMode" role="group" aria-label="原片对比"><button type="button" data-option="pair">左右对比</button><button type="button" data-option="wipe">滑动对比</button></div><button data-do="extendVideo" title="编辑视频" aria-label="编辑视频">
-                <i data-i="clock"></i><span>编辑视频</span></button
+                <i data-i="video-edit"></i><span>编辑视频</span></button
               ><button
                 id="rate"
                 data-list="rate"
@@ -209,87 +246,32 @@
       </div>
     </dialog>
     <dialog id="planner" aria-labelledby="planTitle"></dialog>
-    <dialog id="continuation" aria-labelledby="continuationTitle">
-      <form id="continuationForm">
-        <header class="extendHeader">
-          <h2 id="continuationTitle">编辑视频</h2>
-          <div class="extendModes" role="group" aria-label="编辑方式"><button type="button" data-direction="replace">编辑</button>
-            <button type="button" data-direction="before">片头补拍</button>
-            <button type="button" data-direction="middle">中间插入</button>
-
-            <button type="button" data-direction="after">片尾续拍</button>
-          </div>
-          <button type="button" id="continuationClose" aria-label="关闭"><i data-i="x"></i></button>
-        </header>
-        <div class="extendBody">
-          <div id="framePair">
-            <figure><video muted playsinline preload="auto"></video><figcaption><span></span></figcaption></figure>
-            <figure><video muted playsinline preload="auto"></video><figcaption><span></span></figcaption></figure>
-          </div>
-          <div class="frameTools">
-            <button type="button" id="frameBack" title="前一帧" aria-label="前一帧"><i data-i="skip-back"></i></button>
-            <button type="button" id="framePlay" title="播放原片" aria-label="播放原片"><i data-i="play"></i></button>
-            <button type="button" id="frameNext" title="后一帧" aria-label="后一帧"><i data-i="skip-forward"></i></button>
-            <span id="clipTools" hidden>
-              <button type="button" id="splitClip" title="在播放头处分割，双击时间轴也可分割"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8 8l13 13M8 16L21 3"/></svg><span>分割</span></button>
-              <button type="button" id="undoCut" title="撤销上一次时间轴调整" aria-label="撤销时间轴调整">↶</button>
-            </span><span id="framePosition"></span>
-            <span class="grow"></span><small id="sourceInfo"></small>
-          </div>
-          <div id="editTrack">
-            <div id="editFilm">
-              <div id="frameTrack">
-                <canvas aria-hidden="true"></canvas>
-                <div id="frameSelection"><span aria-hidden="true"></span></div><div id="frameCursor"></div>
-                <input name="timeline" type="range" min="0" max="1" step="1">
-                <div id="cutHandles" hidden><div id="editedMarks"></div><div id="clipCuts"></div>
-                  <div class="cutHandle" data-side="left"><input type="range" aria-label="编辑起点"><span>左</span></div>
-                  <div class="cutHandle" data-side="right"><input type="range" aria-label="编辑终点"><span>右</span></div>
-                </div>
-              </div>
-              <div class="frameScale" aria-hidden="true"></div>
-              <div id="extension" title="拖动平移整段，保持生成时长" hidden><span></span></div>
-              <div id="generatedSpan" hidden></div>
-              <button id="lengthGrip" type="button" role="slider" aria-label="拖动调整生成时长" title="拖动调整生成时长，方向键切换档位" hidden></button>
-            </div>
-          </div>
-          <section id="edgePlan" hidden aria-label="成片时间轴">
-            <div id="edgeEquation"></div>
-            <div class="edgeRow">
-              <div class="edgeLegend"><span></span><span></span><span></span></div>
-              <label>重叠 <input id="edgeCount" type="number" min="0" step="1" aria-label="重叠帧数" title="逐帧平移，保持生成时长"> 帧</label>
-            </div>
-          </section>
-          <div id="cutSummary" hidden>
-            <span id="cutDescription"></span>
-          </div>
-          <p id="frameError" role="alert" hidden>无法预览原片，请关闭后重新打开。</p>
-          <div class="glass extendComposer">
-            <div class="editOptions">
-              <div class="extendModes editChoice" id="editEngine" role="group" aria-label="生成方式"><button type="button" data-option="ref2va">全能参考</button><button type="button" data-option="fl2va">首尾帧</button></div>
-              <div class="anchorGroup"><label id="anchorOption">自动衔接<input id="autoAnchor" type="checkbox" role="switch"></label><div id="autoRefs"></div></div>
-              <div class="extendModes editChoice" id="extendSide" role="group" aria-label="延伸方向"><button type="button" data-option="after">向后延伸</button><button type="button" data-option="before">向前延伸</button></div>
-              <span class="grow"></span>
-              <div class="extendModes editChoice" id="editSound" role="group" aria-label="声音"><button type="button" data-option="preserve">保留原声</button><button type="button" data-option="generate">生成声音</button><button type="button" data-option="mute">静音</button></div>
-            </div>
-            <div class="editAssets"><div id="editRefs"></div></div>
-            <textarea id="continuationPrompt" name="story" rows="2" aria-label="编辑提示词"></textarea>
-            <div class="controls">
-              <button type="button" id="extendSize" aria-disabled="true"></button>
-              <button type="button" data-panel="duration" aria-expanded="false"></button>
-              <button type="button" data-panel="quality" aria-expanded="false"></button>
-              <button type="button" data-panel="settings" title="生成设置" aria-label="生成设置" aria-expanded="false"><i data-i="sliders-horizontal"></i></button>
-              <span class="grow"></span><small id="continuationRange"></small>
-              <button type="submit" class="primary">生成续拍 ↑</button>
-            </div>
-          </div>
-          <p id="continuationError" role="alert" hidden></p>
-        </div>
-        <div id="extendPanel" popover="auto"></div>
-      </form>
+    <dialog id="continuation" class="canvas-ai-panel" aria-labelledby="continuationTitle">
+      <div id="editSurface"><div id="timelineHost"></div><div id="markLayer" class="canvas-ai-layer"></div></div>
+      <section class="glass extendComposer">
+        <div class="editRow">
+          <button id="citeFrame" disabled>引用当前帧</button><button id="clearFrame" disabled>清除当前标记</button>
+          <button id="editUpload">上传素材</button><button id="editTheme" aria-label="切换编辑器明暗主题">◐</button></div>
+        <div class="editRow"><div id="editRefs"></div><div id="frameRefs"></div></div>
+        <div id="continuationPrompt" contenteditable="true" role="textbox" aria-multiline="true" aria-label="编辑提示词" placeholder="描述希望发生的变化，输入 @ 引用素材，也可以拖入或粘贴文件"></div>
+        <div class="editRow">
+          <small id="routeHint" role="status"></small>
+          <button id="editSummary" popovertarget="editParameters" aria-label="生成参数"></button>
+          <div id="editParameters" popover="auto">
+          <strong>生成参数</strong><small id="editSize"></small>
+          <select id="engineChoice" aria-label="参考模式"><option value="auto">自动匹配</option><option value="soft">全能参考</option></select>
+          <select id="editFamily" aria-label="模型精度"></select><select id="editSpeed" aria-label="采样方案"></select>
+          <select id="editPrecision" aria-label="计算精度"><option value="fast">快速</option><option value="high">高精度</option></select>
+          <select id="editSeconds" aria-label="生成时长"></select>
+          <input id="editSeed" type="number" min="0" max="2147483647" placeholder="随机种子" aria-label="随机种子">
+          </div><button id="sendEdit" class="primary">生成视频 ↑</button>
+        </div><p id="continuationError" role="alert" hidden></p>
+      </section>
     </dialog>
     <dialog id="ask"></dialog>
     <div id="toast" role="status" hidden></div>
-    <script type="module" src="/ui/app.js?v=studio60"></script>
-  </body>
+    <script src="/ui/edit-drafts.js"></script>
+    <script type="module" src="/ui/app.js?v=video67"></script>
+  <script defer src="/ui/h3-queue.js"></script>
+</body>
 </html>

@@ -65,6 +65,20 @@ class EditPlan(unittest.TestCase):
         with self.assertRaises(ValueError):
             v.references(p,lib)
 
+    def test_middle_replacement_can_omit_source_video(self):
+        lib = [dict(id="guide", kind="video", path=__file__)]
+        p = edit("replace", 12, 35, keep_length=True, reference_source=False,
+                 refs=["guide"], bindings={"@视频1":"guide"}, original_prompt="@视频1")
+        items, text = v.references(p, lib)
+        self.assertEqual(text, "<Video 1>")
+        self.assertNotIn("edited version", v.instruction(p, text, items))
+        self.assertEqual(v.tracks(p)[0], [(0,0,12), (1,0,23), (0,35,100)])
+        p.update(refs=[], original_prompt="修改背景", auto_anchor=False, anchors=[])
+        with self.assertRaisesRegex(ValueError, "至少需要一项素材"):
+            v.references(p, [])
+        with self.assertRaisesRegex(ValueError, "需要保留左右"):
+            edit("replace", 0, 35, reference_source=True)
+
     def test_long_plan(self):
         for n in (73,361,601,721,1440,10001):
             for budget in v.BATCH_STOPS:

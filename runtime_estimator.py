@@ -19,7 +19,8 @@ def features(p):
         raise ValueError("Multi-pass edits have no single-render forecast")
     if p.get("edit_version"):
         anchors = dict(p["anchors"])
-        refs = [p["source"], *anchors, *p["refs"]] if p["engine"] == "ref2va" else []
+        source = [] if p.get("reference_source") is False else [p["source"]]
+        refs = [*source, *anchors, *p["refs"]] if p["engine"] == "ref2va" else []
         p = dict(p, mode=p["engine"], refs=refs,
                  first_frame=not refs and "first_frame" in anchors,
                  last_frame=not refs and "last_frame" in anchors)

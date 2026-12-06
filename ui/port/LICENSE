@@ -1,0 +1,61 @@
+AI Image System Proprietary Software License Notice
+AI 图像系统专有软件许可声明
+
+Copyright (c) 2026. All rights reserved.
+
+本软件及其源代码、目标代码、用户界面、交互设计、图形素材、文档、
+数据结构、通信协议和相关资料（统称“本软件”）是专有和保密资产。
+除非获得权利人明确的事先书面授权，不授予任何使用、复制、修改、分发、
+转让、再许可、出租、出售、托管、展示、公开或商业化本软件的权利。
+
+未经事先书面授权，严禁：
+
+1. 复制、提取、解包、修改或重新分发本软件的全部或部分；
+2. 对本软件进行反向工程、反编译、反汇编、协议模仿或试图提取源代码，
+   但适用法律强制允许且不得通过合同排除的有限情形除外；
+3. 使用本软件或从中获得的非公开信息构建、运营或协助构建与本软件竞争、
+   兼容或替代的产品、服务或后端；
+4. 绕过、禁用或干扰身份验证、许可验证、设备绑定、权限控制、
+   使用限制或安全机制；
+5. 删除、隐藏或更改任何版权、所有权、商标或其他权利声明。
+
+只有在权利人书面授权的账号、设备、地点、网络、用途和期限范围内，
+方可运行本软件。授权到期、被撤销或被终止后，必须停止使用并按要求删除所有副本。
+
+本软件按“现状”提供。在适用法律允许的最大范围内，权利人不作任何明示或默示保证，
+并不对因使用或无法使用本软件产生的损失承担责任。
+
+本声明不改变本软件所包含的第三方组件、库、字体、图标或其他材料各自的
+许可条款。第三方材料仍受其各自许可和通知文件约束。
+
+This software and its source code, object code, user interface, interaction design,
+graphics, documentation, data structures, communication protocols, and related
+materials (collectively, the "Software") are proprietary and confidential assets.
+No rights to use, copy, modify, distribute, transfer, sublicense, rent, sell, host,
+display, disclose, or commercialize the Software are granted without the copyright
+holder's express prior written authorization.
+
+Without prior written authorization, you must not:
+
+1. copy, extract, unpack, modify, or redistribute any part of the Software;
+2. reverse engineer, decompile, disassemble, emulate its protocols, or attempt to
+   derive its source code, except only to the limited extent mandatorily permitted
+   by applicable law;
+3. use the Software or non-public information obtained from it to build, operate,
+   or assist a competing, compatible, or substitute product, service, or backend;
+4. bypass, disable, or interfere with authentication, license validation, device
+   binding, authorization, usage restrictions, or security controls; or
+5. remove, conceal, or alter any copyright, ownership, trademark, or other notice.
+
+The Software may be operated only within the accounts, devices, locations,
+networks, purposes, and time periods expressly authorized in writing. When an
+authorization expires, is revoked, or terminates, all use must cease and all copies
+must be deleted as directed.
+
+THE SOFTWARE IS PROVIDED "AS IS". TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE
+LAW, THE COPYRIGHT HOLDER DISCLAIMS ALL EXPRESS OR IMPLIED WARRANTIES AND SHALL
+NOT BE LIABLE FOR LOSSES ARISING FROM USE OF OR INABILITY TO USE THE SOFTWARE.
+
+This notice does not change the licenses governing third-party components,
+libraries, fonts, icons, or other materials included with the Software. Those
+materials remain subject to their respective license and notice files.

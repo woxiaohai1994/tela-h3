@@ -1,5 +1,6 @@
 """Exercise continuation requests through the queue and CLI without starting a GPU job."""
 import importlib.util
+import json
 import sys
 import tempfile
 import unittest
@@ -51,8 +52,27 @@ class ContinuationControls(unittest.TestCase):
         self.server.queue._dispatch(task, lambda line: None)
         return self.render.call_args.args[0]
 
+    def test_native_retry_and_server_contract(self):
+        s=self.server
+        index=dict(frames=[0,40000,80000],duration=120000,width=128,height=64,version="v")
+        fields=dict(edit_version=2,version="v",source="source.mp4",direction="middle",insert=True,
+                    reference="image",engine="fl2va",start=1,end=1,frames=39,operation_id="one")
+        with patch.object(s.native_edit,"probe",return_value=index):
+            submit=lambda **kw:s.submit_edit(s.EditReq(**{**fields,**kw}))["task"]
+            task=submit()
+            self.assertEqual(submit()["id"],task["id"])
+            with patch("threading.Thread.start"),patch.object(s,"queue",s.Queue()):
+                self.assertEqual(submit()["id"],task["id"])
+            for kw in [dict(start_us=1),dict(anchors=[("last_frame",0),("first_frame",1)]),
+                       dict(anchors=[]),dict(version="other"),dict(frames=40),dict(refs=["missing"])]:
+                with self.assertRaises(s.HTTPException):
+                    submit(**kw)
+
+    def test_image_generation_is_not_a_workbench_mode(self):
+        with self.assertRaises(ValueError):
+            self.server.SubmitReq(mode="image", prompt="unsupported")
+
     def test_legacy_chain_inherits_previous_edits(self):
-        import json
         rows = [
             ("tail.mp4", dict(mode="continuation",source="base.mp4",direction="after",
                               source_frames=100,total_frames=140,overlap_frames=10)),
@@ -63,6 +83,47 @@ class ContinuationControls(unittest.TestCase):
             json.dumps(dict(result=dict(name=name),params=p)) for name,p in rows))
         state = self.server.source_edit_state("head.mp4")
         self.assertEqual(state["output_cuts"],[0,35,120,170])
+
+    def test_task_history_survives_restart_and_deleted_output(self):
+        server = self.server
+        legacy = server.Task("t2v", {"mode": "t2v", "prompt": "older render"})
+        legacy.status = "done"
+        server.HISTORY_FILE.write_text(json.dumps(legacy.to_dict()) + "\n", encoding="utf-8")
+        cancelled = self.submit()
+        self.assertTrue(server.queue.cancel(cancelled.id))
+        req = server.EditReq(source="source.mp4", direction="replace", start=4, end=18,
+                             frames=39, engine="ref2va")
+        edited = server.submit_edit(req)["task"]["id"]
+        self.assertEqual(server.queue._next_ready(), edited)
+        output = tr.OUTPUT_DIR / "edited.mp4"
+        output.touch()
+        with patch.object(server.queue, "_dispatch", return_value=tr.RenderResult(True, str(output))), \
+                patch.object(server.scheduling.gpu_gate, "sample", return_value={}):
+            server.queue._run(server.queue.get(edited))
+        pending = self.submit()
+
+        # A restart between writing history and updating the queue must not repeat the edit.
+        state = json.loads(server.Queue.STATE_FILE.read_text(encoding="utf-8"))
+        state["pending"].append(dict(id=edited, mode="continuation", params={}))
+        server.Queue.STATE_FILE.write_text(json.dumps(state), encoding="utf-8")
+        with patch("threading.Thread.start"):
+            server.queue = server.Queue()
+
+        first = server.tasks(limit=1, include_active=True)
+        self.assertEqual([task["id"] for task in first["tasks"]], [pending.id, edited])
+        self.assertTrue(first["has_more"])
+        last = server.tasks(limit=1, offset=2, include_active=True)
+        self.assertEqual([task["id"] for task in last["tasks"]], [pending.id, legacy.id])
+        self.assertFalse(last["has_more"])
+        self.assertEqual(server.task_detail(cancelled.id)["task"]["status"], "cancelled")
+        self.assertTrue(server.task_detail(edited)["task"]["output_available"])
+        self.assertEqual(server.queue._queue, [pending.id])
+
+        output.unlink()
+        task = server.task_detail(edited)["task"]
+        self.assertEqual(task["status"], "done")
+        self.assertFalse(task["output_available"])
+        self.assertEqual(server.history()["history"], [])
 
     def test_edit_turbo_keeps_reference_checkpoint_and_schedule(self):
         for requested,steps in [(None,4),("turbo4",4),("turbo8",8)]:
@@ -91,6 +152,18 @@ class ContinuationControls(unittest.TestCase):
             self.assertEqual(args.count("--ref"), 3 if engine=="ref2va" else 0)
             self.assertEqual("--last-frame" in args, engine=="fl2va")
             self.assertEqual(args[args.index("--audio")+1], "none")
+
+    def test_splice_can_skip_original_video_but_keep_boundary_frames(self):
+        s = self.server
+        req = s.EditReq(source="source.mp4", direction="replace", start=12, end=35,
+                        frames=39, engine="ref2va", reference_source=False)
+        task = s.queue.get(s.submit_edit(req)["task"]["id"])
+        s.queue._dispatch(task, lambda line: None)
+        args = self.render.call_args.args[0]
+        self.assertEqual(args.count("--ref"), 2)
+        self.assertNotIn("<Video 1>", task.params["prompt"])
+        self.assertEqual([call.args[1] for call in continuation._extract_frame.call_args_list], [11, 35])
+        continuation._extract_context.assert_not_called()
 
     def test_middle_uses_selected_weights_precision_adapter_and_seed(self):
         args = self.command(direction="middle", split_frame=32, total_frames=144, family="nvfp4",
