@@ -175,7 +175,10 @@ class TelaError(Exception):
 
 def _base_env() -> dict:
     env = os.environ.copy()
-    env.setdefault("TELA_VRAM_BUDGET",hw.budget(GPU["mb"]))
+    if env.get("TELA_STUDIO_MANAGED") == "1":
+        env["TELA_VRAM_BUDGET"] = hw.managed_budget(GPU["mb"])
+    else:
+        env.setdefault("TELA_VRAM_BUDGET",hw.budget(GPU["mb"]))
     env["TELA_MODELS"] = str(MODELS_DIR)
     env["TELA_OUTPUT_DIR"] = str(OUTPUT_DIR)
     env["TELA_OVERWRITE"] = "1"
@@ -263,12 +266,14 @@ def run_tela(args: list, *, timeout: int = 3600,
                     proc.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+                    proc.wait()
                 return RenderResult(
                     ok=False, cmd=cmd, seconds=time.time() - t0,
                     stderr_tail="\n".join(lines[-60:]), error="已取消",
                 )
             if time.time() > deadline:
                 proc.kill()
+                proc.wait()
                 return RenderResult(
                     ok=False, cmd=cmd, seconds=time.time() - t0,
                     stderr_tail="\n".join(lines[-60:]),
@@ -299,6 +304,7 @@ def run_tela(args: list, *, timeout: int = 3600,
         if proc and proc.poll() is None:
             try:
                 proc.kill()
+                proc.wait()
             except Exception:
                 pass
         return RenderResult(ok=False, cmd=cmd, seconds=time.time() - t0,
@@ -450,7 +456,7 @@ def run_ref2va(prompt: str, refs: list, *, size=(1280, 704), frames: int = 73,
         "--spark", "on",
         # Cross-load only the tested FL Turbo adapters. Keep the Ref2VA
         # checkpoint and all reference streams, with Turbo's own Euler grid.
-        *video_sampling("fl2va" if edit_turbo and lora in EDIT_TURBO else "ref2va", lora),
+        *video_sampling("fl2va" if lora in EDIT_TURBO else "ref2va", lora),
     ]
 
     for r in refs:

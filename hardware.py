@@ -41,6 +41,13 @@ def budget(mb):
         return "auto"
     return next((f"{n}gb" for n in (16,12,8,6) if mb >= n*960), "6gb")
 
+def managed_budget(mb):
+    """Use a bounded native profile when the desktop scheduler owns the GPU."""
+    configured = os.getenv("TELA_VRAM_BUDGET", "auto").lower()
+    if configured != "auto":
+        return configured
+    return next((f"{n}gb" for n in (16,12,8,6) if mb >= n*1024+768), "6gb")
+
 
 def free_target(mb):
     return min(20480, int(mb*0.80))

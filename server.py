@@ -35,6 +35,7 @@ import json
 import mimetypes
 import re
 import shutil
+import os
 import subprocess
 import sys
 import threading
@@ -413,7 +414,7 @@ class Queue:
 
     # ---------------- 持久化 ----------------
 
-    def _persist(self):
+    def _persist(self, *, required=False):
         """在持有队列锁时保存尚未归档的任务，运行中的任务重启后会重跑。"""
         pending_ids = dict.fromkeys([*self._queue, *self._tasks])
         pend = [
@@ -431,6 +432,8 @@ class Queue:
             )
             tmp.replace(self.STATE_FILE)
         except OSError:
+            if required:
+                raise
             logging.exception("Failed to persist the render queue")
 
     def _restore(self):
@@ -475,17 +478,29 @@ class Queue:
 
     def submit(self, mode: str, params: dict, scheduled_at: float = 0.0) -> Task:
         t = Task(mode, params, scheduled_at)
-        if studio_bridge is not None and studio_bridge.external_id.get():
-            t.id = studio_bridge.external_id.get()
+        external = studio_bridge.external_id.get() if studio_bridge is not None else None
+        managed = os.getenv("TELA_STUDIO_MANAGED") == "1"
+        if external:
+            t.id = external
+        elif managed:
+            raise HTTPException(409, "此显卡由主站调度，请在主站提交")
         t.submission = public_estimate(predictor.estimate(params))
         with self._lock:
+            if managed and any(t.status in ("queued", "running") for t in self._tasks.values()):
+                raise HTTPException(429, "等待当前本地视频任务结束")
             required = [*params.get("refs", []), params.get("first_frame"), params.get("last_frame")]
             if any(aid and not assets.get(aid) for aid in required):
                 raise HTTPException(409, "参考素材不存在，请恢复或重新选择")
             self._tasks[t.id] = t
             self._order.append(t.id)
             self._queue.append(t.id)
-            self._persist()
+            try:
+                self._persist(required=bool(external))
+            except OSError as exc:
+                self._queue.pop()
+                self._order.pop()
+                del self._tasks[t.id]
+                raise HTTPException(429, "等待本地任务队列可写") from exc
         return t
 
     def get(self, tid: str) -> Optional[Task]:
@@ -961,7 +976,7 @@ def generation_model(mode, req, *, prefer_pika=False, editing=False):
         adapter = "pika_" + mode
     if editing and req.lora is None and "turbo4" in available["adapters"]:
         adapter = "turbo4"
-    cross_turbo = editing and mode == "ref2va" and adapter in tr.EDIT_TURBO
+    cross_turbo = mode == "ref2va" and adapter in tr.EDIT_TURBO
     if adapter != "none" and (adapter not in available["adapters"] or
                               (hw.ADAPTERS[adapter][0] != mode and not cross_turbo)):
         raise HTTPException(400, "未安装或不支持该采样方案，请重新选择")

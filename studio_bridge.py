@@ -1,5 +1,5 @@
 """Authenticated studio adapter. All submissions enter the existing Tela worker."""
-import hashlib, hmac, os, re, shutil, threading, time, bisect
+import hashlib, hmac, os, re, threading, time, tempfile
 from contextvars import ContextVar
 from pathlib import Path
 from fastapi import APIRouter, Depends, Header, Request, HTTPException, UploadFile
@@ -65,6 +65,18 @@ def install(s):
     def queue_info():
         return summary(q, internal=True)
 
+    @api.get("/resources")
+    def resources():
+        import psutil
+        memory = psutil.virtual_memory()
+        gpu = s.scheduling.read_gpu()
+        with q._lock:
+            busy = any(t.status in ("queued", "running") for t in q._tasks.values())
+        return dict(managed=os.getenv("TELA_STUDIO_MANAGED") == "1", busy=busy,
+                    memoryAvailable=memory.available, memoryTotal=memory.total,
+                    gpuBudget=s.hw.managed_budget(s.tr.GPU["mb"]),
+                    gpuFree=gpu["free_mb"] * 1024 ** 2 if gpu else None)
+
     @api.post("/estimate")
     def estimate(body:dict):
         try:
@@ -80,7 +92,7 @@ def install(s):
         return dict(version=1,ready=not hw["missing"] and any(hw["models"].values()),
                     models=hw["models"],adapters=hw["adapters"],sizes=s.tr.SIZE_PRESETS,
                     frames=s.tr.VALID_FRAMES,edit_frames=s.continuation.RENDER_STOPS,
-                    timeline_frames=True,edge_range=True,whole_edit=True,ref2va_turbo=False)
+                    timeline_frames=True,edge_range=True,whole_edit=True,ref2va_turbo=True)
 
     @api.put("/media/{aid}")
     def media(aid:str,file:UploadFile):
@@ -88,7 +100,6 @@ def install(s):
         ext=Path(file.filename or "").suffix.lower()
         if not s.kind_of("ref"+ext):
             raise HTTPException(400,"不支持的素材")
-        import tempfile
         with tempfile.NamedTemporaryFile(dir=s.UPLOAD_DIR,delete=False,suffix=".part") as f:
             tmp=Path(f.name)
         try:
@@ -145,28 +156,41 @@ def install(s):
         name="studio_"+b["source"]+".mp4"
         dst=s.OUTPUT_DIR/name
         if not dst.exists():
-            try:
-                os.link(src,dst)
-            except OSError:
-                shutil.copyfile(src,dst)
-        index=s.native_edit.probe(dst)
-        times=index["frames"]+[index["duration"]]
-        def boundary(us):
-            if us is None or not 0<=us<=times[-1]+50000:
-                raise ValueError("选区超出原片")
-            i=min(len(times)-1,bisect.bisect_left(times,us))
-            return i-1 if i and us-times[i-1]<times[i]-us else i
+            with tempfile.TemporaryDirectory(dir=s.OUTPUT_DIR) as directory:
+                staged=Path(directory)/"source.mp4"
+                s.continuation._tool("ffmpeg", "-i", src, "-map", "0:v:0", "-map", "0:a:0?",
+                                     "-vf", "fps=24", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+                                     "-c:a", "aac", staged, timeout=300)
+                s.continuation.inspect(staged)
+                staged.replace(dst)
+        clip=s.continuation.inspect(dst)
+        fps=s.continuation.FPS
+        a=min(clip.frames,round(b["start_us"]*fps/1_000_000))
+        end=min(clip.frames,round(b["end_us"]*fps/1_000_000))
         d=b["direction"]
-        a,bend=boundary(b.get("start_us") or 0),boundary(b.get("end_us") or 0)
-        n=len(times)-1
-        if d=="whole": a,bend=0,n
-        if d=="after" and bend==0: a=bend=n
-        frames=b.get("render_frames") or min(s.continuation.RENDER_STOPS,key=lambda x:abs(x-24*b["duration"]))
-        args=dict(b,source=name,start=a,end=bend,frames=frames)
-        if d!="whole":
-            args.update(edit_version=2,version=index["version"],reference="video" if d=="replace" else "image",
-                        insert=d=="middle" and a==bend,start_us=times[a],end_us=times[bend])
-        s.submit_edit(s.EditReq(**args))
+        if d=="whole":
+            a,end=0,clip.frames
+        elif d=="before" and not b.get("edge_range"):
+            a,end=0,min(24,clip.frames-1)
+        elif d=="after":
+            if not b.get("edge_range"):
+                a=max(1,clip.frames-24)
+            elif not end:
+                a=clip.frames
+            end=clip.frames
+        elif d=="middle":
+            end=a
+        keep_length=b.get("render_frames") is None and d in ("whole","replace")
+        wanted=end-a if keep_length else round(b["duration"]*fps)
+        if d in ("before","after"):
+            wanted+=end-a
+        if b["engine"]=="fl2va":
+            wanted+=int(a>0)+int(end<clip.frames)
+        stops=s.continuation.RENDER_STOPS
+        frames=b.get("render_frames") or next((n for n in stops if n>=wanted),None)
+        if frames not in stops:
+            raise HTTPException(400,"编辑时长超过本地模型支持的范围")
+        s.submit_edit(s.EditReq(**dict(b, source=name, start=a, end=end, frames=frames, keep_length=keep_length)))
 
     @api.put("/generate/{tid}")
     @api.put("/edit/{tid}")
@@ -180,7 +204,7 @@ def install(s):
                 if request.url.path.startswith("/integration/v1/edit/"):
                     edit(body)
                 else:
-                    s.submit(s.SubmitReq(**body))
+                    s.submit(s.SubmitReq(**dict(body, scheduled_at=None, idle_minutes=0, release_vram=False)))
             except (ValueError,KeyError,TypeError,ValidationError) as exc:
                 raise HTTPException(400,"请检查视频参数和参考范围") from exc
             finally:

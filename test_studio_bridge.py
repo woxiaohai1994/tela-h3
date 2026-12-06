@@ -51,6 +51,32 @@ class SharedQueue(unittest.TestCase):
         s.submit(s.SubmitReq(mode="t2v",prompt="local"))
         s.queue.get(s.queue._queue[0]).submission=None
         self.assertIsNone(bridge.summary(s.queue)["wait"])
+
+    def test_managed_slot_and_resource_receipt(self):
+        s = self.server
+        submit = self.endpoint("generate/{tid}")
+        request = SimpleNamespace(url=SimpleNamespace(path="/integration/v1/generate/test"))
+        params = dict(mode="t2v", prompt="studio")
+        with (patch.dict("os.environ", TELA_STUDIO_MANAGED="1", TELA_VRAM_BUDGET="8gb"),
+              patch.object(s.scheduling, "read_gpu", return_value={"free_mb": 9000}),
+              patch("psutil.virtual_memory", return_value=SimpleNamespace(available=42, total=99))):
+            metrics = self.endpoint("resources")()
+            self.assertEqual(metrics, dict(managed=True, busy=False, memoryAvailable=42, memoryTotal=99,
+                                           gpuBudget="8gb", gpuFree=9000 * 1024 ** 2))
+            with self.assertRaises(bridge.HTTPException) as standalone:
+                s.submit(s.SubmitReq(**params))
+            self.assertEqual(standalone.exception.status_code, 409)
+            with patch.object(s.queue, "_persist", side_effect=OSError):
+                with self.assertRaises(bridge.HTTPException) as blocked:
+                    submit("a" * 64, params, request)
+            self.assertEqual(blocked.exception.status_code, 429)
+            self.assertFalse(self.endpoint("resources")()["busy"])
+            self.assertEqual(submit("a" * 64, params, request)["status"], "queued")
+            self.assertEqual(submit("a" * 64, params, request)["status"], "queued")
+            with self.assertRaises(bridge.HTTPException) as busy:
+                submit("b" * 64, params, request)
+            self.assertEqual(busy.exception.status_code, 429)
+            self.assertTrue(self.endpoint("resources")()["busy"])
 import json,threading,urllib.request,urllib.error,time,unittest
 import uvicorn
 import test_continuation_controls as fixtures
