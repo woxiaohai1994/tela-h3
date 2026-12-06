@@ -427,7 +427,7 @@ def run_t2v(prompt: str, *, size=(1280, 704), frames: int = 73, seed: int = -1,
 
 def run_ref2va(prompt: str, refs: list, *, size=(1280, 704), frames: int = 73,
                seed: int = -1, audio: str = "generate", fidelity: str = "fast",
-               lora: str = "pika_ref2va", out_path: Optional[str] = None, edit_turbo=False,
+               lora: str = "pika_ref2va", out_path: Optional[str] = None,
                **kw) -> RenderResult:
     """
     参考生视频 / 图生视频 / 多参考合成（Ref2VA）。
@@ -450,7 +450,7 @@ def run_ref2va(prompt: str, refs: list, *, size=(1280, 704), frames: int = 73,
         "--spark", "on",
         # Cross-load only the tested FL Turbo adapters. Keep the Ref2VA
         # checkpoint and all reference streams, with Turbo's own Euler grid.
-        *video_sampling("fl2va" if edit_turbo and lora in EDIT_TURBO else "ref2va", lora),
+        *video_sampling("fl2va" if lora in EDIT_TURBO else "ref2va", lora),
     ]
 
     for r in refs:

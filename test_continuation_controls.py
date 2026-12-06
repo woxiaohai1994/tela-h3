@@ -224,7 +224,13 @@ class ContinuationControls(unittest.TestCase):
                 self.submit(**fields)
         self.assertEqual(self.server.queue.list(), [])
 
+    def test_regular_reference_generation_accepts_both_turbo_adapters(self):
+        for adapter in ("turbo4", "turbo8"):
+            req = SimpleNamespace(family=None, lora=adapter, fidelity="fast")
+            self.assertEqual(self.server.generation_model("ref2va", req)["lora"], adapter)
+
     def test_reject_incompatible_or_uninstalled_options_before_enqueue(self):
+        self.inventory["adapters"].remove("turbo4")
         for fields in (dict(reference_frames=2, total_frames=146, lora="turbo4"), dict(family="int4"),
                        dict(lora="pika_ref2va")):
             with self.assertRaises(self.server.HTTPException):

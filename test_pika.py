@@ -40,6 +40,19 @@ class PikaTests(unittest.TestCase):
             self.assertEqual(args[args.index("--shift")+1], "6/3")
             self.assertEqual(len(args[args.index("--knots")+1].split(",")), steps+1)
 
+    def test_video_steps_independent_of_duration(self):
+        for fn, pika, inputs in [
+            (tr.run_ref2va, "pika_ref2va", dict(refs=["ref.jpg"])),
+            (tr.run_fl2va_keyframes, "pika_fl2va", dict(first_frame="a.jpg", last_frame="b.jpg")),
+            (tr.run_t2v, "pika_fl2va", {}),
+        ]:
+            for adapter, steps in [("turbo4", 4), (pika, 6), ("turbo8", 8), ("none", 25)]:
+                for frames in (n for n in tr.VALID_FRAMES if n > 1):
+                    with self.subTest(mode=fn.__name__, adapter=adapter, frames=frames):
+                        args = self.command(fn, adapter, frames=frames, **inputs)
+                        self.assertEqual(int(args[args.index("--frames")+1]), tr.snap_frames(frames))
+                        self.assertEqual(len(args[args.index("--knots")+1].split(",")), steps+1)
+
     def test_cross_mode_rejected(self):
         with self.assertRaises(tr.TelaError):
             self.command(tr.run_t2v, "pika_ref2va")

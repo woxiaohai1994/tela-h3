@@ -353,7 +353,7 @@ def render(source, p, library, on_line, cancel):
         result = (
             tr.run_fl2va_keyframes(p["prompt"], **keys, **kw)
             if p["engine"] == "fl2va"
-            else tr.run_ref2va(p["prompt"], refs, edit_turbo=True, **kw)
+            else tr.run_ref2va(p["prompt"], refs, **kw)
         )
         if not result.ok:
             return result

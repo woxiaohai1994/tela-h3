@@ -239,7 +239,7 @@ def render(source, p, library, on_line, cancel, on_part=None):
                 refs.append(str(guide))
             refs.extend(keys.values())
             refs.extend(x["path"] for x in items)
-            result = tr.run_ref2va(prompt,refs,edit_turbo=True,**kw)
+            result = tr.run_ref2va(prompt,refs,**kw)
         if not result.ok:
             return result
         if cancel.is_set():

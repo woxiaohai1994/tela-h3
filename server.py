@@ -868,7 +868,7 @@ def presets():
         "frames": tr.VALID_FRAMES,
         "frames_seconds": {f: round(tr.frames_to_seconds(f), 2) for f in tr.VALID_FRAMES},
         "loras": {k: {"desc": v[1], "ckpt": v[2]} for k, v in tr.LORAS.items()},
-        "installed": hw.installed(tr.MODELS_DIR,tr.GPU),
+        "installed": {**hw.installed(tr.MODELS_DIR,tr.GPU), "edit_turbo": list(tr.EDIT_TURBO)},
         "pika_lcm": True,
         "knots": {"pika6": tr.KNOTS_PIKA_6, "turbo4": tr.KNOTS_TURBO_4, "turbo8": tr.KNOTS_TURBO_8,
                   "base25": tr.KNOTS_BASE_25},
@@ -961,7 +961,7 @@ def generation_model(mode, req, *, prefer_pika=False, editing=False):
         adapter = "pika_" + mode
     if editing and req.lora is None and "turbo4" in available["adapters"]:
         adapter = "turbo4"
-    cross_turbo = editing and mode == "ref2va" and adapter in tr.EDIT_TURBO
+    cross_turbo = mode == "ref2va" and adapter in tr.EDIT_TURBO
     if adapter != "none" and (adapter not in available["adapters"] or
                               (hw.ADAPTERS[adapter][0] != mode and not cross_turbo)):
         raise HTTPException(400, "未安装或不支持该采样方案，请重新选择")
