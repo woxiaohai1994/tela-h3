@@ -788,6 +788,7 @@ if __name__ == "__main__" and sys.platform == "win32" and Path(__file__).with_na
     _worker_lock = shared_worker.acquire()
     if shared_worker.listening(int(sys.argv[sys.argv.index("--listen")+1].rsplit(":",1)[1]) if "--listen" in sys.argv else 8080):
         raise SystemExit("Port already in use")
+    shared_worker.wait_for_renderer(tr.TELA_EXE)
 queue = Queue()
 
 

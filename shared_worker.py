@@ -22,6 +22,29 @@ def acquire():
         raise SystemExit("Tela worker already running for this installation")
     return handle
 
+def wait_for_renderer(binary):
+    # A render subprocess may outlive an interrupted server. Never start the
+    # restored queue while that copy of the native renderer is still running.
+    import psutil
+    expected = Path(binary).resolve()
+    while True:
+        busy = False
+        for proc in psutil.process_iter(["name"]):
+            if (proc.info["name"] or "").lower() != expected.name.lower():
+                continue
+            try:
+                if Path(proc.exe()).resolve() == expected and "render" in proc.cmdline()[1:2]:
+                    busy = True
+                    break
+            except psutil.NoSuchProcess:
+                continue
+            except psutil.AccessDenied:
+                busy = True
+                break
+        if not busy:
+            return
+        time.sleep(2)
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--open",action="store_true")

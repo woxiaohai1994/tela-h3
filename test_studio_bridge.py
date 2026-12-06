@@ -28,6 +28,14 @@ class SharedQueue(unittest.TestCase):
         self.assertEqual([r["source"] for r in data["rows"]],["Tela","主站"])
         self.assertEqual(data["rows"][1]["wait"],60)
         self.assertEqual(data["wait"],121)
+        first=restored.get(restored._queue[0])
+        first.scheduled_at=10**11
+        delayed=bridge.summary(restored)
+        self.assertEqual((delayed["ahead"],delayed["deferred"],delayed["wait"]),(1,1,61))
+        self.assertEqual(delayed["rows"][0]["ahead"],0)
+        self.assertNotIn("task",delayed["rows"][0])
+        self.assertEqual(bridge.summary(restored,internal=True)["rows"][0]["task"],"a"*64)
+        first.scheduled_at=0
         restored._paused=True
         self.assertIsNone(bridge.summary(restored)["wait"])
         self.assertEqual(self.endpoint("tasks/{tid}/cancel")("a"*64)["status"],"cancelled")
