@@ -387,11 +387,9 @@ def _quant_args(fidelity="fast",family="nvfp4"):
 KNOTS_PIKA_6 = ",".join(f"{sigma(t / 1000, 12):.9g}" for t in (1000, 750, 500, 250, 100, 40, 0))
 
 
-EDIT_TURBO = ("turbo4", "turbo8")
-
-
 def video_sampling(mode, lora):
-    adapter = _resolve_lora(lora, mode)
+    lora = hw.sampler_key(mode, lora)
+    adapter = _resolve_lora(hw.adapter_key(mode, lora), mode)
     if lora in ("pika_fl2va", "pika_ref2va"):
         sampler, shift, knots = "lcm", "12/3", KNOTS_PIKA_6
     else:
@@ -448,9 +446,7 @@ def run_ref2va(prompt: str, refs: list, *, size=(1280, 704), frames: int = 73,
         "--checkpoint", ck,
         *_quant_args(fidelity,family),
         "--spark", "on",
-        # Cross-load only the tested FL Turbo adapters. Keep the Ref2VA
-        # checkpoint and all reference streams, with Turbo's own Euler grid.
-        *video_sampling("fl2va" if lora in EDIT_TURBO else "ref2va", lora),
+        *video_sampling("ref2va", lora),
     ]
 
     for r in refs:

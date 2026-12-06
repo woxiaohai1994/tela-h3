@@ -535,10 +535,14 @@ function activeFamily(key = modelKey(), config = cfg, inventory = presets?.insta
   return list.includes(selected) ? selected : list[0] || "";
 }
 function sampling(taskMode = mode(), inventory = presets?.installed) {
-  const keys = taskMode === "ref2va" ? [...(inventory?.edit_turbo || []),"pika_ref2va"] :
-    taskMode === "fl2va" ? ["turbo4", "turbo8", ...(presets?.pika_lcm ? ["pika_fl2va"] : [])] :
-    ["turbo4", "turbo8", "pika_fl2va"];
-  return [...keys.filter(k => inventory?.adapters.includes(k)), "none"];
+  const installed = inventory?.adapters || [];
+  if (taskMode === "ref2va") {
+    const pika = installed.includes("pika_ref2va") ? ["pika_ref2va"] : [];
+    return [...(inventory?.edit_turbo || []), ...pika, "none"];
+  }
+  const keys = ["turbo4", "turbo8"];
+  if (taskMode !== "fl2va" || presets?.pika_lcm) keys.push("pika_fl2va");
+  return [...keys.filter(k => installed.includes(k)), "none"];
 }
 function modelControls(taskMode = mode(), config = cfg, inventory = presets?.installed) {
   const key = taskMode === "ref2va" ? "ref2va" : "fl2va";
@@ -797,7 +801,7 @@ function durationIndex(i) {
   controls();
 }
 
-// Match the bundled LightX2V v1.0 and Pika Flex adapters. These are
+// Match the bundled LightX2V and Pika Flex adapters. These are
 // selection hints based on the authors' goals, not a quality ranking.
 const samplingHints = {
   turbo4: "优先速度，适合快速试稿",
@@ -844,7 +848,7 @@ function qualityPanel(state = modelControls()) {
   };
   if(key==="ref2va" && inventory.edit_turbo){
     for(const k of inventory.edit_turbo)
-      advice[k]="使用现有首尾帧 Turbo 加速全能参考，支持图片、视频和音频。跨模型使用，效果可能随素材变化。";
+      advice[k]="使用全能参考专用 Turbo 权重，支持图片、视频和音频。";
   }
   if (!presets.pika_lcm) {
     const notice = "当前后台使用旧版采样。重启更新后的工作台并刷新，即可使用 Pika 六步新参数和首尾帧。";

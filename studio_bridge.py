@@ -80,7 +80,8 @@ def install(s):
         return dict(version=1,ready=not hw["missing"] and any(hw["models"].values()),
                     models=hw["models"],adapters=hw["adapters"],sizes=s.tr.SIZE_PRESETS,
                     frames=s.tr.VALID_FRAMES,edit_frames=s.continuation.RENDER_STOPS,
-                    timeline_frames=True,edge_range=True,whole_edit=True,ref2va_turbo=True)
+                    timeline_frames=True,edge_range=True,whole_edit=True,ref2va_turbo=bool(s.hw.reference_turbo(hw)),
+                    ref2va_turbo_steps=s.hw.reference_turbo(hw))
 
     @api.put("/media/{aid}")
     def media(aid:str,file:UploadFile):

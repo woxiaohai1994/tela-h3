@@ -863,12 +863,13 @@ def estimate(body: dict):
 
 @app.get("/api/presets")
 def presets():
+    available = hw.installed(tr.MODELS_DIR, tr.GPU)
     return {
         "sizes": {k: [list(x) for x in v] for k, v in tr.SIZE_PRESETS.items()},
         "frames": tr.VALID_FRAMES,
         "frames_seconds": {f: round(tr.frames_to_seconds(f), 2) for f in tr.VALID_FRAMES},
         "loras": {k: {"desc": v[1], "ckpt": v[2]} for k, v in tr.LORAS.items()},
-        "installed": {**hw.installed(tr.MODELS_DIR,tr.GPU), "edit_turbo": list(tr.EDIT_TURBO)},
+        "installed": {**available, "edit_turbo": hw.reference_turbo(available)},
         "pika_lcm": True,
         "knots": {"pika6": tr.KNOTS_PIKA_6, "turbo4": tr.KNOTS_TURBO_4, "turbo8": tr.KNOTS_TURBO_8,
                   "base25": tr.KNOTS_BASE_25},
@@ -959,11 +960,13 @@ def generation_model(mode, req, *, prefer_pika=False, editing=False):
     adapter = req.lora or "none"
     if prefer_pika and req.lora is None and "pika_" + mode in available["adapters"]:
         adapter = "pika_" + mode
-    if editing and req.lora is None and "turbo4" in available["adapters"]:
+    if editing and req.lora is None and hw.adapter_key(mode, "turbo4") in available["adapters"]:
         adapter = "turbo4"
-    cross_turbo = mode == "ref2va" and adapter in tr.EDIT_TURBO
-    if adapter != "none" and (adapter not in available["adapters"] or
-                              (hw.ADAPTERS[adapter][0] != mode and not cross_turbo)):
+    adapter = hw.sampler_key(mode, adapter)
+    weight = hw.adapter_key(mode, adapter)
+    if mode == "ref2va" and adapter in hw.REF_TURBO and weight not in available["adapters"]:
+        raise HTTPException(400, f"请在安装助手中补装全能参考专用权重 {weight}")
+    if weight != "none" and (weight not in available["adapters"] or hw.ADAPTERS[weight][0] != mode):
         raise HTTPException(400, "未安装或不支持该采样方案，请重新选择")
     return dict(family=family, lora=adapter, fidelity=req.fidelity if family == "nvfp4" else "fast")
 
@@ -1064,7 +1067,7 @@ def continuation_info(name: str):
             "source_reference_control": True,
             "width": clip.width, "height": clip.height, "audio": clip.audio,
             "installed": {**{key: installed[key] for key in ("models", "missing", "adapters")},
-                          "edit_turbo": list(tr.EDIT_TURBO)},
+                          "edit_turbo": hw.reference_turbo(installed)},
             "max_render_frames": continuation.MAX_RENDER_FRAMES,
             "render_stops": continuation.RENDER_STOPS}
 
@@ -1084,7 +1087,7 @@ def video_timeline(name: str):
     return dict(index=index, **source_edit_state(name), render_stops=continuation.RENDER_STOPS,
                 limits={k:edit_limits(k) for k in ("ref2va","fl2va")},
                 installed={**{k:installed[k] for k in ("models","missing","adapters")},
-                           "edit_turbo":list(tr.EDIT_TURBO)})
+                           "edit_turbo":hw.reference_turbo(installed)})
 
 
 class EditReq(BaseModel):

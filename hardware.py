@@ -15,9 +15,29 @@ MODES = {"fl2va": "文生视频、单帧、首尾帧", "ref2va": "全能参考�
 ADAPTERS = {
     "turbo4": ("fl2va", "minimax_h3_fl2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors", "4 步，快速试稿"),
     "turbo8": ("fl2va", "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors", "8 步，首尾帧和常规生成"),
+    "turbo4_ref2va": ("ref2va", "minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors", "4 步，全能参考专用"),
+    "turbo8_ref2va": ("ref2va", "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors", "8 步，全能参考专用"),
     "pika_fl2va": ("fl2va", "pika_h3_flex_fl2va_v1_bf16.safetensors", "6 步，文生视频、单帧和首尾帧加速"),
     "pika_ref2va": ("ref2va", "pika_h3_flex_ref2va_v1_bf16.safetensors", "6 步，多素材参考加速"),
 }
+# Keep public sampler names stable for saved jobs and external clients.
+REF_TURBO = {"turbo4": "turbo4_ref2va", "turbo8": "turbo8_ref2va"}
+
+
+def sampler_key(mode, weight):
+    if mode == "ref2va":
+        return next((k for k, v in REF_TURBO.items() if v == weight), weight)
+    return weight
+
+
+def adapter_key(mode, sampler):
+    return REF_TURBO.get(sampler, sampler) if mode == "ref2va" else sampler
+
+
+def reference_turbo(installed):
+    return [k for k, weight in REF_TURBO.items() if weight in installed["adapters"]]
+
+
 BASE = [k for k in LOCK if k.startswith(("text_encoders/", "vae/"))]
 
 

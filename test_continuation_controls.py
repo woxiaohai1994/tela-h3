@@ -135,7 +135,7 @@ class ContinuationControls(unittest.TestCase):
             self.server.queue._dispatch(task,lambda line:None)
             args=self.render.call_args.args[0]
             self.assertIn(Path(hw.checkpoint("ref2va","nvfp4")).name,args)
-            self.assertIn(tr.LORAS[adapter][0]+":1.0:branch",args)
+            self.assertIn(tr.LORAS[adapter + "_ref2va"][0]+":1.0:branch",args)
             self.assertEqual(args.count("--ref"),3)
             self.assertEqual(args[args.index("--sampler")+1],"euler")
             self.assertEqual(args[args.index("--shift")+1],"6/3")
@@ -223,6 +223,19 @@ class ContinuationControls(unittest.TestCase):
             with self.assertRaises(self.server.HTTPException):
                 self.submit(**fields)
         self.assertEqual(self.server.queue.list(), [])
+
+    def test_ref_turbo_inventory_is_independent_of_frame_weights(self):
+        s = self.server
+        req = SimpleNamespace(family=None, lora="turbo4", fidelity="fast")
+        self.inventory["adapters"] = ["turbo4", "turbo8_ref2va"]
+        self.assertEqual(s.presets()["installed"]["edit_turbo"], ["turbo8"])
+        with self.assertRaises(s.HTTPException):
+            s.generation_model("ref2va", req)
+        self.assertEqual(s.generation_model("fl2va", req)["lora"], "turbo4")
+        req.lora = "turbo8_ref2va"
+        self.assertEqual(s.generation_model("ref2va", req)["lora"], "turbo8")
+        with self.assertRaises(s.HTTPException):
+            s.generation_model("fl2va", req)
 
     def test_regular_reference_generation_accepts_both_turbo_adapters(self):
         for adapter in ("turbo4", "turbo8"):

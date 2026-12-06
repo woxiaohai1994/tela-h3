@@ -205,7 +205,7 @@ def main():
     parser=argparse.ArgumentParser(description="Tela H3 环境和模型安装助手。多选用英文逗号分隔。")
     parser.add_argument("--models",help="int4,nvfp4,int8")
     parser.add_argument("--modes",help="fl2va,ref2va")
-    parser.add_argument("--loras",help="recommended/all/none 或 turbo4,turbo8,pika_fl2va,pika_ref2va")
+    parser.add_argument("--loras",help="recommended/all/none 或 turbo4,turbo8,turbo4_ref2va,turbo8_ref2va,pika_fl2va,pika_ref2va")
     parser.add_argument("--source",choices=SOURCES)
     parser.add_argument("--pip-source",choices=PIP)
     parser.add_argument("--cache",type=Path,help="本地离线包目录")

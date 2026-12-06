@@ -63,6 +63,22 @@
     "sha256": "2339acdf19bfe123f46b971ea35d367a84adb85de43627e1eceafa5a5b2b111e",
     "size": 1956193000
   },
+  "loras/minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors": {
+    "modelscope": false,
+    "path": "minimax_h3_ref2v_turbo_4step_v1.0_768p_comfyui_bf16.safetensors",
+    "repo": "lightx2v/Minimax-h3-Turbo",
+    "revision": "ff0edf44b7a96e1b1b4a0c84287dfe9f6a7d133e",
+    "sha256": "b4da466e43588004097dfbcde245ccc439c34a26bc997cb76a0b53a1d549ea0d",
+    "size": 1956193000
+  },
+  "loras/minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors": {
+    "modelscope": false,
+    "path": "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors",
+    "repo": "lightx2v/Minimax-h3-Turbo",
+    "revision": "ff0edf44b7a96e1b1b4a0c84287dfe9f6a7d133e",
+    "sha256": "e56863a7524e0300729cbb7b64cc8b548d90698c1abbf7d83898b0122fbe1e81",
+    "size": 1956193000
+  },
   "loras/pika_h3_flex_fl2va_v1_bf16.safetensors": {
     "modelscope": true,
     "path": "loras/pika_h3_flex_fl2va_v1_bf16.safetensors",

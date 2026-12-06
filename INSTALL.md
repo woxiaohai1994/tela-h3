@@ -56,6 +56,8 @@ INT4 对应 `dit=w4a8`。NVFP4 可切换 `dit=nvfp4a8`，使用更高精度激�
 | 参数 | 可用模式 | 建议 |
 |---|---|---|
 | `turbo4` | 文生、首尾帧 | 4 步，快速尝试构图 |
+| `turbo4_ref2va` | 全能参考 | LightX2V 4 步 v1.0 |
+| `turbo8_ref2va` | 全能参考 | LightX2V 8 步 v1.1 |
 | `turbo8` | 文生、首尾帧 | 8 步，另一套加速权重，通常比 4 步慢 |
 | `pika_fl2va` | 文生、仅首帧、仅尾帧、首尾帧 | 6 步，关注构图、风格和音画同步 |
 | `pika_ref2va` | 全能参考 | 6 步，组合素材，参考场景风格和运镜 |
@@ -67,7 +69,7 @@ INT4 对应 `dit=w4a8`。NVFP4 可切换 `dit=nvfp4a8`，使用更高精度激�
 
 旧作品仍保留原采样记录。复用旧 Pika 作品会使用当前版本的采样设置，即使种子相同也可能产生不同画面。可在作品的生成信息和高级参数中核对实际采样器。
 
-推荐组合会按所选模式加入 Turbo 4、Turbo 8 和 Pika Ref2VA。只装 FL2VA INT4 且不装 LoRA 约 **42.34 GB**。双模式加推荐 LoRA 的模型总量，INT4 约 **59.98 GB**，NVFP4 约 **62.08 GB**，INT8 约 **78.37 GB**。还需引擎、解压空间、Python 环境及作品空间。重复安装不同精度会共享公共组件。
+推荐组合会按所选模式加入 Turbo 4、Turbo 8 和 Pika Ref2VA。只装 FL2VA INT4 且不装 LoRA 约 **42.34 GB**。双模式加推荐 LoRA 的模型总量，INT4 约 **63.89 GB**，NVFP4 约 **66.00 GB**，INT8 约 **82.28 GB**。还需引擎、解压空间、Python 环境及作品空间。重复安装不同精度会共享公共组件。
 
 ## 下载和网络环境
 
@@ -127,5 +129,6 @@ python install.py --offline --cache D:\tela-cache --models int4 --modes fl2va --
 
 - [NVIDIA GPU 计算能力表](https://developer.nvidia.com/cuda/gpus)列出各代型号对应的架构。
 - [Tela v0.4.7 安装、架构与性能测试](https://github.com/sfumato-ai/tela/blob/v0.4.7/README.md)和 [CLI 显存预算及 6 GB 示例](https://github.com/sfumato-ai/tela/blob/v0.4.7/docs/cli.md)。
+- [LightX2V 全能参考 Turbo 权重](https://huggingface.co/lightx2v/Minimax-h3-Turbo)。
 - [Sfumato INT4 权重](https://huggingface.co/sfumato-ai/MiniMax-H3-INT4)、[Sfumato NVFP4 权重](https://huggingface.co/sfumato-ai/MiniMax-H3-NVFP4)、[Comfy-Org 公共组件、INT8 和 LoRA](https://huggingface.co/Comfy-Org/MiniMax-H3)。
 - [MiniMax H3 官方提示词说明](https://github.com/MiniMax-AI/MiniMax-H3/blob/main/skills/h3-prompt-writing/SKILL.md)。

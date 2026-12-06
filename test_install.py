@@ -27,6 +27,14 @@ class SetupTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             install.plan(['int4'], ['fl2va'], ['pika_ref2va'])
 
+    def test_reference_only_install(self):
+        files = install.plan(["nvfp4"], ["ref2va"], ["turbo4_ref2va", "turbo8_ref2va"])
+        weights = [f for f in files if f.startswith("loras/")]
+        self.assertEqual(len(weights), 2)
+        for f in weights:
+            self.assertIn("_ref2v_turbo_", f)
+            self.assertEqual(hw.LOCK[f]["repo"], "lightx2v/Minimax-h3-Turbo")
+
     def test_failed_checksum_and_resume(self):
         with tempfile.TemporaryDirectory() as tmp:
             target = Path(tmp) / 'model'

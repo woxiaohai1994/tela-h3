@@ -50,6 +50,10 @@ class PikaTests(unittest.TestCase):
                 for frames in (n for n in tr.VALID_FRAMES if n > 1):
                     with self.subTest(mode=fn.__name__, adapter=adapter, frames=frames):
                         args = self.command(fn, adapter, frames=frames, **inputs)
+                        if adapter in ("turbo4", "turbo8"):
+                            family = "ref2v" if fn == tr.run_ref2va else "fl2v"
+                            weight = args[args.index("--lora", args.index("--lora")+1)+1]
+                            self.assertTrue(weight.startswith(f"minimax_h3_{family}_turbo_{steps}step_"))
                         self.assertEqual(int(args[args.index("--frames")+1]), tr.snap_frames(frames))
                         self.assertEqual(len(args[args.index("--knots")+1].split(",")), steps+1)
 
