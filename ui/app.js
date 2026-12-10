@@ -79,7 +79,7 @@ const speeds = {
   turbo8: "Turbo · 8 步",
   pika_fl2va: "Pika · 6 步",
   pika_ref2va: "Pika · 6 步",
-  none: "基础模型 · 25 步",
+  none: "基础模型",
 };
 const defaults = {
   aspect: "智能",
@@ -597,9 +597,6 @@ function controls() {
     ].join(" · "),
     "生成参数 · " + precisionLabel(activeFamily(), cfg.fidelity),
   );
-  $("#audio").innerHTML = icon(cfg.audio === "none" ? "volume-x" : "volume-2");
-  $("#audio").title =
-    cfg.audio === "none" ? "无声，点击生成声音" : "生成声音，点击静音";
   $("#plan").innerHTML =
     icon(
       schedule === "now"
@@ -619,10 +616,23 @@ function controls() {
   resizePrompt();
   timing();
 }
-const choice = (key, v, label, on) =>
-  `<button data-set="${key}" data-v="${v}" aria-pressed="${!!on}" class="${on ? "on" : ""}">${label}</button>`;
-const group = (label, body) =>
-  `<div class="group"><span>${label}</span><div>${body}</div></div>`;
+/* ---- 面板设计语言：两处面板共用同一套行/分段/说明组件 ---- */
+const pCap = (label, tail = "") =>
+  `<div class="pCap"><span>${label}</span>${tail ? `<small>${tail}</small>` : ""}</div>`;
+const pRow = (label, body) =>
+  `<div class="pRow"><span class="pKey">${label}</span><div class="pVal">${body}</div></div>`;
+const pField = (label, value) =>
+  `<div class="pRow"><span class="pKey">${label}</span><span class="pOut">${value}</span></div>`;
+const seg = (items, cls = "") =>
+  `<div class="seg${cls ? " " + cls : ""}">` +
+  items
+    .map(
+      ([key, value, label, on, disabled]) =>
+        `<button type="button" data-set="${key}" data-v="${value}" aria-pressed="${!!on}"` +
+        `${disabled ? " disabled" : ""}>${label}</button>`,
+    )
+    .join("") +
+  `</div>`;
 
 const menu = (a, label) => btn(a, label, "", "menu");
 
@@ -731,11 +741,6 @@ function resolveSize() {
   }
   cfg.size = dimensions[aspect][cfg.tier];
 }
-function sizeDescription() {
-  return sizeNote + (sizeNote && !sizePending ? "　·　" : "") +
-    (sizePending ? "" : cfg.size.join(" × ") + " px");
-}
-
 function syncSizeChoices() {
   for (const button of all('#popup [data-set="aspect"], #popup [data-set="tier"]')) {
     const { set, v } = button.dataset;
@@ -744,35 +749,31 @@ function syncSizeChoices() {
     button.setAttribute("aria-pressed", String(selected));
   }
   const note = $("#popup .sizeNote");
-  if (note) note.textContent = sizeDescription();
+  if (note) note.textContent = sizePending ? "读取中…" : (cfg.size || []).join(" × ") + " px";
 }
 
 function sizePanel() {
-  const choices =
-    choice(
-      "aspect",
-      "智能",
-      '<span class="shape">' + icon("sparkles") + "</span>智能",
-      cfg.aspect === "智能",
-    ) +
-    Object.keys(dimensions)
-      .map((r) => {
-        const [w, h] = r.split(":").map(Number),
-          scale = 22 / Math.max(w, h);
-        return choice(
-          "aspect",
-          r,
-          `<span class="shape"><b style="width:${w * scale}px;height:${h * scale}px"></b></span>${r}`,
-          cfg.aspect === r,
-        );
-      })
-      .join("");
+  const shape = (w, h) => {
+    const s = 14 / Math.max(w, h);
+    return `<span class="shape"><b style="width:${(w * s).toFixed(1)}px;height:${(h * s).toFixed(1)}px"></b></span>`;
+  };
+  const ratio = seg(
+    [
+      ["aspect", "智能", `<span class="shape">${icon("sparkles")}</span>智能`, cfg.aspect === "智能"],
+      ...Object.keys(dimensions).map((r) => {
+        const [w, h] = r.split(":").map(Number);
+        return ["aspect", r, shape(w, h) + r, cfg.aspect === r];
+      }),
+    ],
+    "wrap",
+  );
   return (
-    group("画面比例", `<div class="choices ratios">${choices}</div>`) +
-    group(
+    pRow("比例", ratio) +
+    pRow(
       "清晰度",
-      `<div class="choices clarity">${tiers.map((v, i) => choice("tier", i, v, !cfg.exact && cfg.tier === i)).join("")}</div><small class="sizeNote">${esc(sizeDescription())}</small>`,
-    )
+      seg(tiers.map((v, i) => ["tier", i, v, !cfg.exact && cfg.tier === i])),
+    ) +
+    pField("分辨率", `<span class="sizeNote" id="sizeValue">${esc((cfg.size || []).join(" × "))} px</span>`)
   );
 }
 
@@ -780,18 +781,18 @@ const stops = Array.from({ length: 36 }, (_, i) => 5 + 17 * i);
 function secondsLabel(n) {
   return Number((n / 24).toFixed(1)) + " 秒";
 }
-function durationControl(id, label, min, max, value, text, ticks, format) {
-  return `<div class="durationBox">
-    <div class="between"><button type="button" data-duration-step="-1" title="缩短">−</button>
-    <output ${id === "durationSlider" ? 'id="seconds"' : ""}>${text}</output>
-    <button type="button" data-duration-step="1" title="延长">＋</button></div>
-    <input type="range" id="${id}" min="${min}" max="${max}" step="1" value="${value}" aria-label="${label}" aria-valuetext="${text}">
-    <div class="between ticks">${ticks.map(n => `<button type="button" data-seconds="${n}">${format(n)}</button>`).join("")}</div></div>`;
-}
 function timePanel() {
-  return group("视频时长", durationControl("durationSlider", "视频时长", 0, stops.length - 1,
-    Math.max(0, stops.indexOf(cfg.frames)), secondsLabel(cfg.frames),
-    [5, 124, 243, 362, 481, stops.at(-1)], secondsLabel));
+  const idx = Math.max(0, stops.indexOf(cfg.frames)),
+    text = secondsLabel(cfg.frames),
+    tick = [stops[0], stops[12], stops[23], stops.at(-1)];
+  return (
+    `<div class="pRow"><span class="pKey">时长</span><div class="pVal">` +
+    `<div class="durStepper"><button type="button" data-duration-step="-1" title="缩短" aria-label="缩短">−</button>` +
+    `<output id="seconds">${text}</output>` +
+    `<button type="button" data-duration-step="1" title="延长" aria-label="延长">＋</button></div></div></div>` +
+    `<input class="pRange" type="range" id="durationSlider" min="0" max="${stops.length - 1}" step="1" value="${idx}" aria-label="视频时长" aria-valuetext="${text}">` +
+    `<div class="pTicks">${tick.map((n) => `<button type="button" data-seconds="${n}">${secondsLabel(n)}</button>`).join("")}</div>`
+  );
 }
 function durationIndex(i) {
   cfg.frames = stops[Math.max(0, Math.min(stops.length - 1, i))];
@@ -803,86 +804,76 @@ function durationIndex(i) {
   controls();
 }
 
-// Match the bundled LightX2V and Pika Flex adapters. These are
-// selection hints based on the authors' goals, not a quality ranking.
-const samplingHints = {
-  turbo4: "优先速度，适合快速试稿",
-  turbo8: "换一种效果，通常比 4 步慢",
-  pika_fl2va: "关注画面风格、构图和音画同步",
-  pika_ref2va: "结合素材，参考风格和运镜",
-  none: "不加载加速 LoRA，通常较慢",
-};
+function audioPanel() {
+  const on = cfg.audio !== "none";
+  return pRow(
+    "声音",
+    seg([
+      ["audio", "generate", "生成声音", on],
+      ["audio", "none", "静音", !on],
+    ]),
+  );
+}
+function syncAudioChoices(root = $("#popup")) {
+  for (const button of root.querySelectorAll('[data-set="audio"]')) {
+    const on = (cfg.audio === "none") === (button.dataset.v === "none");
+    button.classList.toggle("on", on);
+    button.setAttribute("aria-pressed", String(on));
+  }
+}
+
 function qualityOptions(label, key, current, choices) {
-  const impact = { speed: "步数影响耗时，不能据此判断画质", precision: "影响计算精度，不改变分辨率", family: "可选权重取决于显卡和已安装模型" };
-  return `<div class="qSection" role="group" aria-label="${label}">
-    <div class="qLabel">${label}<span>${impact[key]}</span></div>
-    <div class="qChoices q-${key}">${choices.map(([value, title, hint]) =>
-      `<button type="button" data-set="${key}" data-v="${value}" aria-pressed="${value === current}">
-        <span>${title}</span>${icon("check")}${hint ? `<small>${hint}</small>` : ""}
-      </button>`).join("")}</div></div>`;
+  return pRow(
+    label,
+    seg(choices.map(([value, title, , disabled]) => [key, value, title, value === current, disabled])),
+  );
 }
 function qualityPanel(state = modelControls()) {
   const {family, available, options, speed, fidelity, key, inventory} = state;
-  if (!inventory)
-    return "<p>未能读取模型状态。请重启工作台并刷新页面，暂时无需重新下载。</p>";
+  if (!inventory) return pField("主模型", "未读取到模型状态，请重启工作台");
   const engine = key === "ref2va" ? "Ref2VA" : "FL2VA";
-  if (inventory.missing.length)
-    return "<p>缺少公共组件，请运行安装助手补齐后刷新页面。</p>";
-  if (!family)
-    return `<p>当前模式需要 ${engine}，请在安装助手中选择该模型，安装后刷新页面。</p>`;
-  const note = inventory.legacy ? "旧版后台仅支持当前权重，切换其他主模型需重启工作台" : "当前模式使用的主模型";
-  const model = available.length === 1
-    ? `<div class="qModel" title="${note}"><span>主模型</span><strong>${engine} · ${modelNames[family]}</strong></div>`
-    : qualityOptions("主模型 · " + engine, "family", family, available.map(f => [f, modelNames[f],
-        {int4:"通用轻量，适合 30、40 系",nvfp4:"50 系原生加速",int8:"权重较大，适合对照"}[f]]));
-  const sampler = qualityOptions("采样方案", "speed", speed,
-    options.map(k => [k, speeds[k], samplingHints[k]]));
-  const precision = available.includes("nvfp4") ? qualityOptions("推理精度", "precision", fidelity, [
-    ["fast", "速度优先", "NVFP4 · 适合日常生成"],
-    ["high", "更高精度", "NVFP4A8 · 可能更慢"],
-  ]) : "";
-  const advice = {
-    turbo4: "LightX2V 的快速方案。想先看构图、试提示词或一次生成多个版本，可以从这里开始。",
-    turbo8: "LightX2V 的另一套加速权重。通常比 4 步慢，构图和动作可能不同。对 4 步的效果不满意时可以试试。",
-    pika_fl2va: "Pika Flex 训练时兼顾画面美感和指令跟随。重视人物构图、镜头风格或声音与动作的配合时，可以试试。",
-    pika_ref2va: "Pika Flex 支持组合图片、视频和声音。想参考场景风格、镜头运动或主体外观时，可以选它。",
-    none: "沿用当前 H3 主模型，关闭加速 LoRA。25 步是工作台的设置，无需另下主模型。",
-  };
-  if(key==="ref2va" && inventory.edit_turbo){
-    for(const k of inventory.edit_turbo)
-      advice[k]="使用全能参考专用 Turbo 权重，支持图片、视频和音频。";
-  }
-  if (!presets.pika_lcm) {
-    const notice = "当前后台使用旧版采样。重启更新后的工作台并刷新，即可使用 Pika 六步新参数和首尾帧。";
-    if (state.taskMode === "fl2va") for (const key of options) advice[key] = notice;
-    else advice.pika_fl2va = advice.pika_ref2va = notice;
-  }
-  // Stack all applicable descriptions in one grid cell. The longest wrapped
-  // message determines the height at the current width and font size.
-  const tips = options.map(k => `<span data-tip="${k}" aria-hidden="${k !== speed}">${advice[k]}</span>`).join("");
-  return `<section class="qualityOptions">${model}${sampler}${precision}<p class="qAdvice" aria-live="polite" aria-atomic="true">${tips}</p></section>`;
+  if (inventory.missing.length) return pField("主模型", "缺少公共组件，请运行安装助手");
+  if (!family) return pField("主模型", `需要 ${engine}，请先安装该模型`);
+  const model =
+    available.length === 1
+      ? pField("主模型", `${engine} · ${modelNames[family]}`)
+      : qualityOptions("主模型", "family", family, available.map((f) => [f, modelNames[f]]));
+  const sampler = qualityOptions(
+    "采样方案",
+    "speed",
+    speed,
+    options.map((k) => [k, speeds[k]]),
+  );
+  const precision = available.includes("nvfp4")
+    ? qualityOptions("精度", "precision", fidelity, [
+        ["fast", "速度优先"],
+        ["high", "更高精度"],
+      ])
+    : "";
+  return model + sampler + precision;
 }
 
 function syncQualityChoices(root = $("#popup"), {family, speed, fidelity} = modelControls()) {
   const selected = {family, speed, precision: family === "nvfp4" ? fidelity : null};
-  for (const button of root.querySelectorAll(".qChoices [data-set]")) {
+  for (const button of root.querySelectorAll(".seg [data-set]")) {
     const {set, v} = button.dataset;
+    if (!(set in selected)) continue;
     button.setAttribute("aria-pressed", String(selected[set] === v));
     button.disabled = set === "precision" && family !== "nvfp4";
   }
-  const label = root.querySelector(".q-precision")?.previousElementSibling?.querySelector("span");
-  if (label) label.textContent = family === "nvfp4" ? "影响计算精度，不改变分辨率" : "当前模型使用固定精度，仅 NVFP4 可切换";
-  for (const tip of root.querySelectorAll("[data-tip]")) {
-    const hidden = String(tip.dataset.tip !== selected.speed);
-    if (tip.getAttribute("aria-hidden") !== hidden) tip.setAttribute("aria-hidden", hidden);
-  }
 }
-function advanced(){
- return `<details id="advanced"><summary>高级参数</summary>
- <label>随机种子<input id="seed" type="number" min="0" max="2147483647" placeholder="留空随机" value="${esc(cfg.seed)}">${ib("random", "dices", "清空，生成时随机")}</label>
- <label>批量数量<input id="batch" type="number" min="1" max="20" value="${cfg.batch}"></label><small>固定种子会用于整批。想要不同结果，请留空种子。</small>
-
- <div class="wrap">${btn("clear", "清空提示词", "", "link")}</div></details>`;
+function advanced() {
+  return (
+    `<details id="advanced"><summary>高级</summary>` +
+    pRow(
+      "随机种子",
+      `<input id="seed" type="number" min="0" max="2147483647" placeholder="留空则每次随机" value="${esc(cfg.seed)}">` +
+        `<button data-do="random" class="pBtn" title="换一个随机种子">随机</button>` +
+        `<button data-do="seedClear" class="pBtn quiet" title="清空，每次生成都随机">清空</button>`,
+    ) +
+    pRow("批量数量", `<input id="batch" type="number" min="1" max="20" value="${cfg.batch}">`) +
+    `<div class="pFoot">${btn("clear", "清空提示词", "", "link")}</div></details>`
+  );
 }
 function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
   if (name) $("#toast").hidden = true;
@@ -920,7 +911,7 @@ function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
       duration: 215,
       easing: "cubic-bezier(.2,.8,.2,1)",
     });
-  box.className = ["mode", "mention"].includes(name) ? "compact" : "";
+  box.className = ["mode", "mention"].includes(name) ? "compact" : name ? "paramsPanel" : "";
   if (name === "mention") {
     const tags = referenceTags(refs);
     box.innerHTML =
@@ -932,12 +923,15 @@ function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
         .join("") || menu("assets", "添加素材");
   } else
     box.innerHTML =
-      `<div class="bar" style="padding:0 0 10px"><h2>生成参数</h2><span class="grow"></span>${btn("reset", "恢复默认", "", "link")}${ib("dismiss", "x", "收起")}</div>` +
-      sizePanel() + timePanel() + qualityPanel() + advanced() +
-      `<small>${mode() === "ref2va" ? "Ref2VA" : "FL2VA"} · ${precisionLabel(activeFamily(),cfg.fidelity)} · ${speeds[cfg.speed[mode()]]}</small>`;
+      `<div class="bar" style="padding:0 0 4px"><h2>生成参数</h2><span class="grow"></span>${btn("reset", "恢复默认", "", "link")}${ib("dismiss", "x", "收起")}</div>` +
+      `<div class="pSection">${pCap("画面")}${sizePanel()}${timePanel()}</div>` +
+      `<div class="pSection">${pCap("输出")}${audioPanel()}</div>` +
+      `<div class="pSection">${pCap("性能")}${qualityPanel()}</div>` +
+      advanced();
   if (was && $("#advanced")) $("#advanced").open = true;
   box.classList.toggle("aboveControl", Boolean(popupAnchor));
   syncQualityChoices();
+  syncAudioChoices();
   positionComposerMenus();
   box.querySelectorAll("input[type=range]").forEach(paintRange);
   box.scrollTop = top;
@@ -974,6 +968,7 @@ function setChoice(k, v) {
   }
 
   if (k === "frames") cfg.frames = +v;
+  if (k === "audio") cfg.audio = v === "none" ? "none" : "generate";
   if (["family", "speed", "precision"].includes(k)) {
     selectModel(modelControls(), k, v);
     controls();
@@ -981,7 +976,7 @@ function setChoice(k, v) {
     return;
   }
   controls();
-  if (pop === "settings") syncSizeChoices();
+  if (pop === "settings") { syncSizeChoices(); syncAudioChoices(); }
   else popup();
 }
 function changeEditReference(opt, id, next = null) {
@@ -2261,6 +2256,24 @@ function detailRows(obj) {
     "</dl>"
   );
 }
+/** 参数行列表：与生成参数面板同一套行高、字号、分隔线节奏。值按 HTML 传入（自行转义）。 */
+function paramRows(rows) {
+  return (
+    `<div class="pRows">` +
+    rows
+      .map(([k, v]) => pRow(esc(k), v == null || v === "" ? "—" : v))
+      .join("") +
+    `</div>`
+  );
+}
+/** 提示词按「原稿 / 扩写稿」取值；空值回落到该作品实际提交的那一版。 */
+function versionPromptText(p, tags, v) {
+  const draft = p.prompt_draft || p.original_prompt || "";
+  const expanded = p.prompt_expanded || "";
+  if (v === "draft" && draft) return promptMarkup(readable(draft, p.refs || []), tags);
+  if (v === "expanded" && expanded) return promptMarkup(expanded, tags);
+  return promptMarkup(workPrompt(p), tags);
+}
 function show(t) {
   if (!t?.result?.url) throw Error("找不到成品");
   closeDrawer();
@@ -2274,10 +2287,81 @@ function show(t) {
   hidePeek();
   if (!viewer.open) viewer.showModal();
   $("#download").href = t.result.url;
+  const durSec = (
+    (p.duration_us ? p.duration_us / 1e6 : (p.total_frames || p.frames) / 24) || 0
+  ).toFixed(2);
+  const modelName = String((opts.checkpoint || [])[0] || "").replace(/\.safetensors$/, "");
+  // 参数表里已经呈现的引擎项不再重复列进「引擎参数」
+  const covered = new Set(["lora", "sampler", "seed", "checkpoint"]);
+  const extras = Object.entries(opts).filter(([k]) => !covered.has(k));
+  const grid = [
+    ["模式", esc(modes[p.mode] || p.mode || "—")],
+    ["分辨率", esc((p.size || []).join(" × ") || "—")],
+    ["时长", durSec + " 秒"],
+    ["精度", esc(precisionLabel(p.family || "nvfp4", p.fidelity))],
+    ["声音", esc(p.edit_version
+      ? ({ preserve: "保留原声", generate: "生成声音", mute: "整片静音" })[p.sound] || "—"
+      : p.audio === "none" ? "无声" : "自动生成")],
+    ["采样方案", esc(speeds[p.lora] || p.lora || "—")],
+    ...(p.lora?.startsWith("pika_") && opts.sampler
+      ? [["采样器", esc(String(opts.sampler).toUpperCase())]]
+      : []),
+    ["随机种子", p.seed < 0 ? "未记录" : esc(p.seed) + " " + btn("copySeed", icon("copy"), "复制种子")],
+    ["生成耗时", esc(sec(t.elapsed)) +
+      (t.forecast ? ` <small>预估 ${esc(sec(t.forecast.mid))}</small>` : "")],
+    ["提交时间", esc(date(t.created))],
+    ...(modelName ? [["模型", esc(modelName), true]] : []),
+    ...(p.vram_check
+      ? [["显存", esc((p.vram_check.free_mb / 1024).toFixed(1) + " GiB 可用") +
+          (p.vram_check.message ? ` <small>${esc(p.vram_check.message)}</small>` : ""), true]]
+      : []),
+    ...(p.edit_version
+      ? [
+          ["原片", esc(p.source), true],
+          ["操作", esc((editLabels[p.direction] || "—") + " · " + (p.engine === "ref2va" ? "全能参考" : "首尾帧"))],
+          ["原片范围", p.start === p.end ? "第 " + p.start + " 帧后" : "第 " + (p.start + 1) + "–" + p.end + " 帧"],
+          ["衔接参考", (p.parts && p.auto_anchor
+            ? "上一段生成画面"
+            : (p.anchors || []).map(([, i]) => "第 " + (i + 1) + " 帧").join("、") || "无"), true],
+          ["生成与接入", p.parts ? p.parts.length + " 段 · 等长合并" : p.frames + " 帧 → " + p.added + " 帧"],
+        ]
+      : p.mode === "continuation"
+      ? [
+          ["原片", esc(p.source), true],
+          ["方向", {
+            after: "片尾续拍",
+            before: "片头补拍",
+            middle: p.resume_frame > p.split_frame ? "局部替换" : "中间插入",
+          }[p.direction] || "—"],
+          ...(p.resume_frame > p.split_frame
+            ? [
+                ["衔接帧", `第 ${p.split_frame} 帧 → 第 ${p.resume_frame + 1} 帧`],
+                ["替换范围", `第 ${p.split_frame + 1} 至 ${p.resume_frame} 帧`],
+                ["新片段", `${p.total_frames - p.source_frames + p.resume_frame - p.split_frame} 帧`],
+              ]
+            : p.split_frame
+              ? [["插入位置", (p.split_frame / 24).toFixed(2) + " 秒"]]
+              : p.overlap_frames != null
+                ? [["重叠替换", p.overlap_frames + " 帧"], ["新增", p.frames - 1 - p.overlap_frames + " 帧"]]
+                : [["参考帧数", String(p.reference_frames ?? "—")]]),
+        ]
+      : []),
+  ];
+  const promptTab = p.prompt_expanded ? "expanded" : "";
+  const promptTabs = p.prompt_expanded
+    ? '<div class="versionTabs" role="tablist">' +
+      '<button data-do="verTab" data-v="draft">原稿</button>' +
+      '<button data-do="verTab" data-v="expanded" class="on">扩写稿</button></div>'
+    : "";
+
   $("#details").innerHTML =
-    `<h2>生成信息</h2><div class="between"><h3>提示词</h3>${ib("copyPrompt", "copy", "复制提示词")}</div><pre>${promptMarkup(workPrompt(p), tags)}</pre><div id="versionPanel"></div>` +
+    `<h2>生成信息</h2>` +
+    `<div class="promptBlock" id="promptBlock" data-v="${promptTab || "draft"}">` +
+    `<div class="pCapRow">${pCap("提示词")}${promptTabs}<span class="grow"></span>${ib("copyPrompt", "copy", "复制提示词")}</div>` +
+    `<pre id="promptText">${versionPromptText(p, tags, promptTab)}</pre>` +
+    `</div><div id="versionPanel"></div>` +
     (selected.length
-      ? '<h3>参考素材</h3><div class="wrap">' +
+      ? `<div class="pSection">${pCap("参考素材")}<div class="wrap">` +
         selected
           .map((id, i) => {
             const a = asset(id),
@@ -2292,42 +2376,9 @@ function show(t) {
               : "素材已缺失";
           })
           .join("") +
-        "</div>"
+        "</div></div>"
       : "") +
-    "<h3>生成参数</h3>" +
-    detailRows({
-      模式: modes[p.mode],
-      分辨率: p.size?.join(" × "),
-      时长: (p.duration_us ? p.duration_us/1e6 : (p.total_frames || p.frames) / 24).toFixed(2) + " 秒",
-      ...(p.edit_version ? {
-        原片:p.source, 操作:editLabels[p.direction], 方式:p.engine==="ref2va"?"全能参考":"首尾帧",
-        原片范围:p.start===p.end?"第 "+p.start+" 帧后":"第 "+(p.start+1)+"–"+p.end+" 帧",
-        衔接参考:p.parts && p.auto_anchor ? "上一段生成画面" : p.anchors.map(([,i])=>"第 "+(i+1)+" 帧").join("、") || "无",
-        生成与接入:p.parts ? p.parts.length+" 段 · 等长合并" : p.frames+" 帧 → "+p.added+" 帧",
-      } : p.mode === "continuation" ? {
-        原片: p.source,
-        方向: { after: "片尾续拍", before: "片头补拍", middle: p.resume_frame > p.split_frame ? "局部替换" : "中间插入" }[p.direction],
-        ...(p.resume_frame > p.split_frame ? {
-          衔接帧: `第 ${p.split_frame} 帧 → 第 ${p.resume_frame + 1} 帧`,
-          替换范围: `第 ${p.split_frame + 1} 至 ${p.resume_frame} 帧`,
-          新片段: `${p.total_frames - p.source_frames + p.resume_frame - p.split_frame} 帧`,
-        } : p.split_frame ? { 插入位置: (p.split_frame / 24).toFixed(2) + " 秒" } : p.overlap_frames != null ? { 重叠替换: p.overlap_frames + " 帧", 新增: (p.frames - 1 - p.overlap_frames) + " 帧" } : { 参考帧数: p.reference_frames }),
-      } : {}),
-      采样方案: speeds[p.lora] || p.lora,
-      ...(p.lora?.startsWith("pika_") && p.engine_options?.sampler
-        ? {采样器: String(p.engine_options.sampler).toUpperCase()} : {}),
-      精度: precisionLabel(p.family||"nvfp4",p.fidelity),
-      声音: p.edit_version ? ({preserve:"保留原声",generate:"生成声音",mute:"整片静音"})[p.sound] : p.audio === "none" ? "无声" : "自动生成",
-      生成耗时: sec(t.elapsed),
-      ...(t.forecast ? { 开始时预估: sec(t.forecast.mid) } : {}),
-      提交时间: date(t.created),
-      ...(p.vram_check
-        ? {
-            启动前显存: (p.vram_check.free_mb / 1024).toFixed(1) + " GiB 可用",
-            清理记录: p.vram_check.message,
-          }
-        : {}),
-    }) +
+    `<div class="pSection">${pCap("参数")}${paramRows(grid)}</div>` +
     (t.stage_times?.step ? "<details><summary>分阶段耗时</summary>" +
       detailRows(Object.fromEntries(Object.entries(phaseNames).map(([k,name]) => {
         const actual = k === "done" ? Math.max(0, t.elapsed - ["startup","loading","encode","step","decode"].reduce((sum,key) => sum + (t.stage_times[key] || 0), 0)) : t.stage_times[k];
@@ -2339,7 +2390,11 @@ function show(t) {
         "第 " + index + (through > index ? "–" + through : "") + " 步",
         seconds < 60 ? seconds + " 秒" : sec(seconds)
       ]))) + "</details>" : "") +
-    `<div class="between">随机种子 ${btn("copySeed", p.seed < 0 ? "旧记录未保存" : esc(p.seed) + " " + icon("copy"), "复制种子")}</div><details><summary>高级参数</summary>${Object.keys(opts).length ? detailRows(Object.fromEntries(Object.entries(opts).map(([k, v]) => [k, v.join(" · ")]))) : "旧作品未记录完整引擎参数"}</details>`;
+    `<details><summary>引擎参数${extras.length ? " · " + extras.length + " 项" : ""}</summary>` +
+    (extras.length
+      ? detailRows(Object.fromEntries(extras.map(([k, v]) => [k, v.join(" · ")])))
+      : "没有额外参数") +
+    `</details>`;
   $(".viewerLayout").scrollTop = 0;
   $("#details").scrollTop = 0;
   renderVersions(t);
@@ -2769,9 +2824,6 @@ async function action(a, el) {
       reveal($("#inputs"), 5);
       popup();
       break;
-    case "audio":
-      cfg.audio = cfg.audio === "none" ? "generate" : "none";
-      break;
     case "expand":
       expanded = !expanded;
       prompt.classList.toggle("large", expanded);
@@ -2788,9 +2840,19 @@ async function action(a, el) {
       popup("settings", true);
       break;
 
-    case "random":
+    case "random": {
+      // 填入一个可见的随机值：清空式“随机”在留空时毫无反馈，容易被当成坏按钮
+      const v = Math.floor(Math.random() * 429496729);
+      cfg.seed = String(v);
+      $("#seed").value = cfg.seed;
+      toast("已换随机种子 " + cfg.seed);
+      break;
+    }
+    case "seedClear":
       cfg.seed = "";
       $("#seed").value = "";
+      $("#seed").focus();
+      toast("种子已清空，生成时随机");
       break;
     case "clear":
       prompt.value = "";
@@ -2893,15 +2955,17 @@ async function action(a, el) {
       if (!versionCtx) break;
       return openAiExpand({ ...versionCtx });
     case "verTab": {
-      const host = $("#versionPanel");
-      if (!host) break;
+      const host = $("#promptBlock");
+      if (!host || !current) break;
       const v = el.dataset.v;
       host.querySelectorAll("[data-do=verTab]").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
-      const node = $("#versionText");
+      host.dataset.v = v || "draft";
+      const node = $("#promptText");
       if (node)
-        node.innerHTML = promptMarkup(
-          v === "expanded" ? host.dataset.expanded : host.dataset.draft,
-          workReferenceTags(t?.params || {}),
+        node.innerHTML = versionPromptText(
+          current.params || {},
+          workReferenceTags(current.params || {}),
+          v,
         );
       break;
     }
@@ -5302,19 +5366,13 @@ async function renderVersions(t) {
   const draft = p.prompt_draft || p.original_prompt || "";
   const expanded = p.prompt_expanded || "";
   const rows = data.versions || [];
-  const tags = workReferenceTags(p);
   versionCtx = { id: t.id, draft, expanded, root: data.root };
   host.dataset.draft = draft;
   host.dataset.expanded = expanded;
   host.innerHTML =
-    `<div class="between"><h3>版本</h3><small>${rows.length > 1 ? rows.length + " 个版本" : "首次生成"}</small></div>` +
-    (expanded
-      ? `<div class="versionTabs" role="tablist"><button data-do="verTab" data-v="draft">原稿</button>` +
-        `<button data-do="verTab" data-v="expanded" class="on">扩写稿</button></div>`
-      : "") +
-    `<pre id="versionText">${promptMarkup(expanded || draft, tags)}</pre>` +
     (rows.length > 1
-      ? `<ol class="versionList">` +
+      ? `<div class="pSection"><div class="pCapRow">${pCap("版本")}<small>${rows.length} 个版本</small></div>` +
+        `<ol class="versionList">` +
         rows
           .map(
             (r) =>
@@ -5324,13 +5382,13 @@ async function renderVersions(t) {
               }${r.expanded ? " · 扩写" : " · 原稿直出"}</small></button></li>`,
           )
           .join("") +
-        `</ol>`
+        `</ol></div>`
       : "") +
-    `<div class="wrap">` +
-    btn("aiReExpand", "回到原稿再扩写", "从这份原稿重新扩写，可带上当前扩写稿作为上下文", "primary") +
-    `</div><p class="muted">同一条原稿的每次生成都会记在这里，方便对比提示词和成片。</p>`;
-  const note = $("#versionText");
-  if (note) note.dataset.v = expanded ? "expanded" : "draft";
+    (draft
+      ? `<div class="pFoot">` +
+        btn("aiReExpand", "回到原稿再扩写", "从这份原稿重新扩写，可带上当前扩写稿作为上下文", "pBtn") +
+        `</div>`
+      : "");
 }
 
 $("#aiPick")?.addEventListener("change", fillAiSetup);

@@ -477,6 +477,21 @@ body:has(#dock.folded) #galleryScroll {
   min-height: 42px;
   font-size: 16px;
 }
+/* 时机 + 生成拼成一枚按钮：左侧时机狭窄，右侧主操作填充 */
+.submitPair {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+}
+.submitPair #plan {
+  border-radius: 10px 0 0 10px;
+  padding-inline: 12px 8px;
+}
+.submitPair #plan + #generate {
+  border-radius: 0 10px 10px 0;
+  margin-left: -1px;
+  padding-inline: 20px;
+}
 #popup,
 dialog {
   background: #1c1d22;
@@ -904,6 +919,7 @@ footer button {
     gap: 5px;
   }
   .controls button {
+    font-size: 13px;
     padding: 8px;
   }
   .top {
@@ -916,7 +932,7 @@ footer button {
   .controls .grow {
     display: none;
   }
-  #generate {
+  .submitControls {
     margin-left: auto;
   }
   .toolbar {
@@ -984,7 +1000,7 @@ footer button {
     padding: 6px;
   }
   .controls .chev,
-  .controls button:not(#audio):not([data-do="settings"]):not([data-panel="settings"]) svg {
+  .controls button:not(#aiExpandBtn):not([data-do="settings"]):not([data-panel="settings"]) svg {
     display: none;
   }
   #generate {
@@ -2631,7 +2647,7 @@ dialog::backdrop {
 }
 
 /* Reserve label space so changing a value cannot rewrap the dock. */
-.controls :is(#size, #duration, #quality) .chipLabel {
+.controls #params .chipLabel {
   display: inline-grid;
   font-variant-numeric: tabular-nums;
 }
@@ -2641,9 +2657,7 @@ dialog::backdrop {
   overflow: hidden;
   pointer-events: none;
 }
-#size .chipLabel::after { content: "16:9 · 1920×1920" / ""; }
-#duration .chipLabel::after { content: "24.9 秒" / ""; }
-#quality .chipLabel::after { content: "Turbo 8 步" / ""; }
+#params .chipLabel::after { content: "1920×1056 · 24.9 秒 · 基础 25 步" / ""; }
 .submitControls {
   display: flex;
   flex-wrap: wrap;
@@ -2662,6 +2676,16 @@ dialog::backdrop {
   text-align: right;
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
+}
+/* 中窄屏：压缩字号并放开宽度占位，保证参数行始终单行 */
+@media (min-width: 761px) and (max-width: 1100px) {
+  .controls { gap: 5px; }
+  .controls button { font-size: 13px; padding: 8px; }
+  #params .chipLabel::after { content: "" / ""; }
+}
+/* 再窄一点先让出耗时估算，优先保证参数行不换行 */
+@media (max-width: 880px) {
+  #estimate { display: none; }
 }
 :is(#popup, #extendPanel) .qAdvice { display: grid; }
 .qAdvice > span { grid-area: 1 / 1; }
@@ -2708,14 +2732,125 @@ dialog::backdrop {
 #compareStage:is([data-view=pair],[data-view=wipe])::after {content:"原片";position:absolute;top:12px;left:12px;color:white;background:#111c;padding:4px 10px;border-radius:6px;pointer-events:none}
 #compareStage:is([data-view=pair],[data-view=wipe]) .resultLabel {display:block;position:absolute;right:12px;top:12px;background:#111c;padding:4px 10px;border-radius:6px;pointer-events:none}
 .resultLabel {display:none}
-.lanAddress {
+.lanCard {
+  margin-top: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #1b1c21;
+  overflow: hidden;
+}
+.lanHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 16px;
+}
+.lanTitle {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.lanTitle h3 { font-size: 15px; }
+.lanState {
+  flex: none;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: #ffffff0f;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.lanState[data-on="true"] {
+  background: #8ee0a822;
+  color: #96e3ad;
+}
+.lanToggle {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #2a2b31;
+  transition: background 0.16s, border-color 0.16s;
+}
+.lanToggle::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #9a9ba5;
+  transition: transform 0.18s, background 0.18s;
+}
+.lanToggle[aria-checked="true"] {
+  background: #6b52c4;
+  border-color: #8a72e0;
+}
+.lanToggle[aria-checked="true"]::after {
+  transform: translateX(20px);
+  background: #fff;
+}
+.lanBody { padding: 0 16px 15px; }
+.lanBody > p { font-size: 13px; }
+.lanList {
+  display: grid;
+  gap: 8px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.lanItem {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 8px;
-  margin-block: 8px;
 }
-.lanAddress input { min-width: 0; }
+.lanAddr {
+  width: 100%;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #121317;
+  font: 13px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.lanAddr:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lanCopy,
+.lanRetry {
+  flex: none;
+  height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #26272e;
+  white-space: nowrap;
+}
+.lanCopy:hover,
+.lanRetry:hover { border-color: var(--accent); }
+.lanNote {
+  margin-top: 10px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.lanHint { margin-bottom: 10px; }
+.prefGroup { margin-top: 20px; }
+.prefGroup h3 { margin-bottom: 4px; }
+.prefGroup .field {
+  margin-top: 8px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #1b1c21;
+}
+.prefGroup .muted { margin-top: 8px; font-size: 12px; }
 
 /* ---------------- AI 扩写 ---------------- */
 .aiChip {
@@ -2899,25 +3034,24 @@ dialog::backdrop {
 }
 
 /* ---------------- 版本 ---------------- */
-.versionTabs {
+/* 提示词与版本共用一块：提示词只渲染一次，原稿/扩写稿在同一处切换 */
+.promptBlock {
+  margin: 0 0 6px;
+}
+.promptHead {
   display: flex;
-  gap: 6px;
-  margin: 10px 0 8px;
+  align-items: center;
+  gap: 8px;
+  margin: 14px 0 6px;
 }
-.versionTabs button {
-  background: #ffffff0d;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  padding: 5px 12px;
-  font-size: 12px;
+.promptHead h3 {
+  margin: 0;
 }
-.versionTabs button.on {
-  background: #bda1ff22;
-  border-color: #bda1ff55;
-  color: var(--accent);
+.promptHead .versionTabs {
+  margin: 0;
 }
-#versionText {
-  max-height: 220px;
+#promptText {
+  max-height: 240px;
   overflow: auto;
   margin: 0;
   padding: 10px 12px;
@@ -2927,6 +3061,23 @@ dialog::backdrop {
   font: 12px/1.65 ui-monospace, "Cascadia Mono", Consolas, monospace;
   white-space: pre-wrap;
   word-break: break-word;
+}
+.versionTabs {
+  display: flex;
+  gap: 4px;
+  margin: 10px 0 8px;
+}
+.versionTabs button {
+  background: #ffffff0d;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.versionTabs button.on {
+  background: #bda1ff22;
+  border-color: #bda1ff55;
+  color: var(--accent);
 }
 .versionList {
   list-style: none;
@@ -2960,4 +3111,509 @@ dialog::backdrop {
 .versionList small {
   color: var(--muted);
   font-size: 12px;
+}
+
+/* ---------------- 参数卡片 ---------------- */
+/* 两列紧凑网格替掉一整列长条，长内容占满一行 */
+.paramGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--line);
+}
+.paramGrid > div {
+  display: block;
+  min-width: 0;
+  padding: 7px 11px;
+  border: 0;
+  background: #1c1d22;
+}
+.paramGrid > div.wide {
+  grid-column: 1 / -1;
+}
+.paramGrid dt {
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.paramGrid dd {
+  margin: 1px 0 0;
+  font-size: 13px;
+  line-height: 1.45;
+  text-align: left;
+  word-break: break-word;
+}
+.paramGrid dd small {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.paramGrid dd button {
+  display: inline-flex;
+  padding: 0 4px;
+  background: #ffffff0d;
+  border-radius: 6px;
+  vertical-align: -3px;
+}
+.paramGrid dd button svg.icon {
+  width: 12px;
+  height: 12px;
+}
+@media (max-width: 420px) {
+  .paramGrid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ============================================================
+   统一面板设计语言
+   生成信息（#details）与生成参数（#popup）共用同一套：
+   说明 11px / 键 12px / 值 13.5px · 8pt 节奏 · 8–10px 圆角
+   ============================================================ */
+:root {
+  --r1: 8px;
+  --r2: 10px;
+  --ctl: #ffffff0a;
+  --ctl-h: #ffffff16;
+  --ctl-line: #ffffff14;
+  --sel: #b497ff2e;
+  --sel-text: #e2d6ff;
+  --fs-cap: 11px;
+  --fs-key: 12px;
+  --fs-val: 13.5px;
+  --gap-row: 12px;
+}
+
+/* ---- 区块与说明 ---- */
+.pSection {
+  padding: 16px 0 4px;
+  border-top: 1px solid var(--line);
+}
+.pSection:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.pCap {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  color: var(--muted);
+}
+.pCap small {
+  font-size: var(--fs-cap);
+  font-weight: 400;
+  letter-spacing: 0;
+  color: #83848f;
+}
+.pCapRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+}
+.pCapRow .pCap {
+  margin: 0;
+}
+.pCapRow small {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ---- 参数行 ---- */
+.pRows {
+  display: block;
+}
+.pRow {
+  display: grid;
+  grid-template-columns: 76px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--gap-row);
+  min-height: 40px;
+  padding: 5px 0;
+  border-bottom: 1px solid #ffffff0f;
+}
+.pRow:last-child {
+  border-bottom: 0;
+}
+.pRow > .pKey {
+  font-size: var(--fs-key);
+  color: var(--muted);
+  line-height: 1.4;
+}
+.pRow > .pVal {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-val);
+  line-height: 1.45;
+}
+.pRow > .pOut {
+  margin-left: auto;
+  text-align: right;
+  font-size: var(--fs-val);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* ---- 分段选择器：全站唯一的选择控件形态 ---- */
+.seg {
+  display: flex;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  padding: 3px;
+  background: var(--ctl);
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r2);
+}
+.seg > button {
+  flex: 1 1 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: calc(var(--r2) - 3px);
+  background: transparent;
+  color: #cdccd8;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 0.16s,
+    color 0.16s;
+}
+.seg > button:hover:not(:disabled) {
+  background: var(--ctl-h);
+  color: var(--text);
+}
+.seg > button[aria-pressed="true"] {
+  background: var(--sel);
+  color: var(--sel-text);
+  font-weight: 600;
+}
+.seg > button:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.seg > button:focus-visible,
+.pBtn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.seg.wrap {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+  gap: 2px;
+}
+.seg .shape {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 14px;
+}
+.seg .shape b {
+  display: block;
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+.seg .shape .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* ---- 时长：步进器 + 滑杆 + 刻度 ---- */
+.pRange {
+  display: block;
+  margin: 6px 0 0;
+}
+.pSection > .pRange,
+.pSection > .pTicks {
+  width: calc(100% - 76px - var(--gap-row));
+  margin-left: calc(76px + var(--gap-row));
+}
+.pTicks {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 2px;
+}
+.pTicks button {
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: #8b8b97;
+  font-size: 11.5px;
+}
+.pTicks button:hover {
+  color: var(--text);
+}
+.durStepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 3px;
+  background: var(--ctl);
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r2);
+}
+.durStepper button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: calc(var(--r2) - 3px);
+  background: transparent;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+}
+.durStepper button:hover {
+  background: var(--ctl-h);
+  color: var(--text);
+}
+.durStepper output {
+  min-width: 58px;
+  text-align: center;
+  font-size: var(--fs-val);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- 输入与操作按钮 ---- */
+.pVal input {
+  height: 32px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r1);
+  background: var(--ctl);
+  font-size: 13px;
+}
+.pVal input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+#popup .pVal #seed {
+  width: 128px;
+}
+#popup .pVal #batch {
+  width: 76px;
+}
+.pBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r1);
+  background: var(--ctl);
+  color: #d3d2dd;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.pBtn:hover {
+  background: var(--ctl-h);
+  color: var(--text);
+}
+.pBtn.quiet {
+  background: transparent;
+  color: var(--muted);
+}
+.pFoot {
+  display: flex;
+  justify-content: flex-end;
+  padding: 12px 0 0;
+}
+
+/* ---- 生成参数弹窗 ---- */
+#popup.paramsPanel {
+  width: min(600px, 100%);
+  padding: 18px 20px 14px;
+  border-radius: 16px;
+}
+#popup.paramsPanel .bar h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+#popup.paramsPanel .bar .link {
+  padding: 4px 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+#popup.paramsPanel .bar .link:hover {
+  color: var(--accent);
+}
+#popup.paramsPanel #advanced {
+  margin-top: 16px;
+  padding: 14px 0 2px;
+  border-top: 1px solid var(--line);
+}
+#popup.paramsPanel #advanced > summary {
+  margin-bottom: 2px;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  color: var(--muted);
+}
+#popup.paramsPanel #advanced > summary::marker {
+  color: var(--muted);
+}
+#popup.paramsPanel .pRow {
+  padding: 6px 0;
+}
+
+/* ---- 生成信息侧栏 ---- */
+#details {
+  padding: 20px 20px 28px;
+}
+#details h2 {
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+#details .pRow {
+  grid-template-columns: 84px minmax(0, 1fr);
+  align-items: start;
+}
+#details .pRow > .pKey {
+  padding-top: 1px;
+}
+#details .pRow > .pVal {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  justify-content: flex-end;
+  text-align: right;
+}
+#details .pOut {
+  padding-top: 0;
+}
+#details pre {
+  max-height: 240px;
+  margin: 0;
+  padding: 11px 12px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--r2);
+  background: #141519;
+  font:
+    12.5px/1.7 ui-monospace,
+    "Cascadia Mono",
+    Consolas,
+    monospace;
+}
+#details .pCapRow > button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r1);
+  background: var(--ctl);
+  color: var(--muted);
+}
+#details .pCapRow > button:hover {
+  background: var(--ctl-h);
+  color: var(--text);
+}
+#details .pCapRow > button .icon {
+  width: 15px;
+  height: 15px;
+}
+#details .wrap {
+  gap: 6px;
+}
+
+/* 版本：与分段控件同一形态 */
+.versionTabs {
+  display: inline-flex;
+  gap: 2px;
+  margin: 0;
+  padding: 3px;
+  background: var(--ctl);
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r1);
+}
+.versionTabs button {
+  height: 26px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #cdccd8;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.versionTabs button:hover {
+  background: var(--ctl-h);
+  color: var(--text);
+}
+.versionTabs button.on {
+  background: var(--sel);
+  color: var(--sel-text);
+  font-weight: 600;
+}
+.versionList {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.versionList button {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--r1);
+  background: #ffffff06;
+  text-align: left;
+}
+.versionList button:hover {
+  background: #ffffff10;
+}
+.versionList li.on button {
+  border-color: #b497ff55;
+  background: var(--sel);
+}
+.versionList b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.versionList small {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+/* 细节修正：详情里的操作按钮左对齐，弹窗再收紧一档让「高级」不被裁切 */
+#details .pFoot {
+  justify-content: flex-start;
+  padding: 10px 0 2px;
+}
+#popup.paramsPanel .pSection {
+  padding: 13px 0 2px;
+}
+#popup.paramsPanel .pRow {
+  min-height: 38px;
 }
