@@ -114,8 +114,11 @@
             <i data-i="maximize-2"></i>
           </button>
         </div>
+        <div id="aiChip" class="aiChip" hidden></div>
         <div class="controls">
           <button id="mode" data-do="mode"></button
+          ><button id="aiExpandBtn" data-do="aiOpen" title="AI 扩写提示词">
+            <i data-i="sparkles"></i>扩写</button
           ><button id="size" aria-controls="popup" aria-expanded="false" data-do="settings"></button
           ><button id="duration" aria-controls="popup" aria-expanded="false" data-do="duration"></button
           ><button id="quality" aria-controls="popup" aria-expanded="false" data-do="quality"></button
@@ -267,6 +270,60 @@
           </div><button id="sendEdit" class="primary">生成视频 ↑</button>
         </div><p id="continuationError" role="alert" hidden></p>
       </section>
+    </dialog>
+    <dialog id="aiExpand" class="aiDialog" aria-labelledby="aiExpandTitle">
+      <div class="bar">
+        <h2 id="aiExpandTitle">AI 扩写</h2>
+        <span class="grow"></span>
+        <select id="aiProvider" aria-label="扩写模型"></select>
+        <button data-do="aiSetup" title="扩写接口设置"><i data-i="settings"></i></button>
+        <button data-do="aiClose" title="关闭"><i data-i="x"></i></button>
+      </div>
+      <div class="aiPanes">
+        <label class="aiPane">
+          <span>原稿 · 你写的想法</span>
+          <textarea id="aiDraft" rows="10" spellcheck="false" placeholder="简单写清主体、动作、场景和镜头，剩下的交给 AI"></textarea>
+        </label>
+        <label class="aiPane">
+          <span>扩写稿 · H3 结构化提示词<small id="aiStatus"></small></span>
+          <textarea id="aiResult" rows="10" spellcheck="false" placeholder="点「扩写」后在这里生成，可直接修改"></textarea>
+        </label>
+      </div>
+      <div class="aiRow" id="aiPrevRow" hidden>
+        <label class="aiKeep">
+          <input type="checkbox" id="aiPrev" />
+          <span>带上一次扩写稿作为上下文<small>适合「在原稿上小改」：AI 能看到上次结果，只改你动过的地方</small></span>
+        </label>
+      </div>
+      <p id="aiError" class="aiError" role="alert" hidden></p>
+      <footer class="aiFoot">
+        <small>扩写只改文字，不动素材和参数。</small>
+        <span class="grow"></span>
+        <button id="aiRun" data-do="aiRun" class="primary">扩写</button>
+        <button data-do="aiAdopt">采用扩写稿</button>
+        <button data-do="aiAdoptRun">采用并生成</button>
+      </footer>
+    </dialog>
+    <dialog id="aiSetup" class="aiDialog aiSetup" aria-labelledby="aiSetupTitle">
+      <div class="bar">
+        <h2 id="aiSetupTitle">扩写接口</h2>
+        <span class="grow"></span>
+        <button data-do="closeAiSetup" title="关闭"><i data-i="x"></i></button>
+      </div>
+      <div class="aiForm">
+        <label>供应商<select id="aiPick"></select></label>
+        <label>接口地址<input id="aiBase" placeholder="https://api.example.com" spellcheck="false" /></label>
+        <label>路径前缀<input id="aiPath" placeholder="/v1" spellcheck="false" /></label>
+        <label>模型<input id="aiModel" placeholder="gemini-3.8-flash" spellcheck="false" /></label>
+        <label>API Key<input id="aiKey" type="password" spellcheck="false" /></label>
+        <label>代理<input id="aiProxy" placeholder="留空直连，失败会自动试 127.0.0.1:7897" spellcheck="false" /></label>
+      </div>
+      <p id="aiSetupNote" class="muted"></p>
+      <footer class="aiFoot">
+        <button data-do="aiTest">测试连接</button>
+        <span class="grow"></span>
+        <button class="primary" data-do="aiSave">保存</button>
+      </footer>
     </dialog>
     <dialog id="ask"></dialog>
     <div id="toast" role="status" hidden></div>

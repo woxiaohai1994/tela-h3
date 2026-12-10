@@ -22,6 +22,7 @@
 !/model_services.py
 !/posters.py
 !/prompt_format.py
+!/prompt_ai.py
 !/continuation.py
 !/video_edit.py
 !/work_library.py

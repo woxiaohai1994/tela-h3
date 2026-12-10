@@ -23,9 +23,11 @@ import work_library
 import scheduling
 import model_services
 import prompt_format
+import prompt_ai
 import hardware as hw
 import runtime_estimator as runtime
 import logging
+import os
 try:
     import psutil
 except ImportError:
@@ -796,6 +798,7 @@ if __name__ == "__main__" and sys.platform == "win32" and Path(__file__).with_na
         raise SystemExit("Port already in use")
     shared_worker.wait_for_renderer(tr.TELA_EXE)
 queue = Queue()
+listen_host = "127.0.0.1"
 
 
 # ================================================================ 请求模型
@@ -819,6 +822,22 @@ class SubmitReq(BaseModel):
     studio_prompt: bool = False
     bindings: dict[str,str] = Field(default_factory=dict)
     idle_minutes: int = Field(0, ge=0, le=240)
+    # 版本谱系：draft 是用户自己写的原稿，expanded 是 AI 扩写稿。
+    draft: Optional[str] = None
+    expanded: Optional[str] = None
+    version_root: Optional[str] = None
+    version_parent: Optional[str] = None
+
+
+class ExpandPromptReq(BaseModel):
+    draft: str = Field(..., min_length=1, max_length=4000)
+    mode: str = "t2v"
+    seconds: float = 4.0
+    size: Optional[list] = None
+    refs: list = []
+    previous: Optional[str] = None
+    include_previous: bool = False
+    provider: Optional[str] = None
 
 
 class ContinuationReq(BaseModel):
@@ -929,6 +948,95 @@ def expand(body: dict):
         raise HTTPException(400, str(e))
 
 
+# ---------------------------------------------------------------- AI 扩写
+
+@app.get("/api/prompt/settings")
+def prompt_settings():
+    return prompt_ai.settings()
+
+
+@app.post("/api/prompt/settings")
+def save_prompt_settings(body: dict):
+    try:
+        return prompt_ai.save(body)
+    except prompt_ai.ExpandError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/prompt/test")
+def prompt_test(body: dict):
+    try:
+        return prompt_ai.probe((body or {}).get("provider"))
+    except prompt_ai.ExpandError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.post("/api/prompt/expand")
+def prompt_expand(req: ExpandPromptReq):
+    kinds = []
+    for aid in req.refs[:12]:
+        item = assets.get(str(aid))
+        if item:
+            kinds.append(item["kind"])
+    try:
+        return prompt_ai.expand(
+            req.draft, mode=req.mode, seconds=req.seconds, size=req.size, refs=kinds,
+            previous=req.previous, include_previous=req.include_previous,
+            provider=req.provider)
+    except prompt_ai.ExpandError as e:
+        raise HTTPException(400, str(e))
+
+
+def _version_rows(tid: str):
+    """同一谱系里的所有生成记录，按时间正序。"""
+    records: dict = {}
+    for task in list(queue._tasks.values()):
+        records[task.id] = task.to_dict()
+    for rec in history_records():
+        rid = rec.get("id")
+        if rid and rid not in records:
+            records[rid] = rec
+    current = records.get(tid)
+    if current is None:
+        raise HTTPException(404, "找不到这条记录")
+    root = ((current.get("params") or {}).get("version") or {}).get("root") or tid
+    rows = []
+    for rid, rec in records.items():
+        p = rec.get("params") or {}
+        if ((p.get("version") or {}).get("root") or rid) != root:
+            continue
+        if p.get("mode") == "continuation":
+            continue
+        rows.append({
+            "id": rid,
+            "created": rec.get("created"),
+            "status": rec.get("status"),
+            "draft": p.get("prompt_draft") or p.get("original_prompt") or "",
+            "expanded": p.get("prompt_expanded") or "",
+            "prompt": p.get("original_prompt") or p.get("prompt") or "",
+            "result": rec.get("result"),
+            "error": rec.get("error"),
+            "elapsed": rec.get("elapsed"),
+            "mode": p.get("mode"),
+            "size": p.get("size"),
+            "frames": p.get("frames") or p.get("total_frames"),
+            "seed": p.get("seed"),
+            "lora": p.get("lora"),
+            "family": p.get("family"),
+            "audio": p.get("audio"),
+        })
+    rows.sort(key=lambda row: row.get("created") or 0)
+    return root, current, rows
+
+
+@app.get("/api/versions/{tid}")
+def work_versions(tid: str):
+    root, current, rows = _version_rows(tid.strip())
+    for index, row in enumerate(rows):
+        row["index"] = index + 1
+    return {"root": root, "current": current.get("id"), "versions": rows}
+
+
 def _parse_schedule(s: Optional[str]) -> float:
     """把前端的定时输入解析成 Unix 时间戳。0 = 立即。"""
     if not s:
@@ -983,6 +1091,13 @@ def submit(req: SubmitReq):
     mode = "ref2va" if req.mode=="ref2va" else "fl2va"
     params.update(generation_model(mode, req))
     params["original_prompt"] = req.prompt
+    draft = (req.draft or req.prompt).strip()
+    params["prompt_draft"] = draft
+    params["prompt_expanded"] = (req.expanded or "").strip() or None
+    params["version"] = {
+        "root": (req.version_root or "").strip() or secrets.token_hex(8),
+        "parent": (req.version_parent or "").strip() or None,
+    }
     if req.seed == -1:
         params["seed"] = secrets.randbelow(2147483647)
     params.pop("scheduled_at", None)
@@ -1230,6 +1345,32 @@ def queue_state():
             "idle_gpu": gpu_info()}
 
 
+class LanModeReq(BaseModel):
+    mode: str = Field(..., pattern="^(local|lan|lan-share)$")
+
+
+@app.post("/api/lan-mode")
+def set_lan_mode(req: LanModeReq):
+    """切换局域网访问模式：写盘后由独立进程重启后台，页面轮询到恢复后刷新。"""
+    if sys.platform != "win32" or not Path(__file__).with_name("switch_mode.py").is_file():
+        raise HTTPException(400, "当前系统不支持在工作台内切换局域网模式，请用启动参数")
+    import shared_worker as worker
+    with queue._lock:
+        running = [t for t in queue._tasks.values() if t.status == "running"]
+    if running:
+        raise HTTPException(409, "有任务正在生成，等队列空闲后再切换局域网访问")
+    try:
+        worker.write_mode(req.mode)
+    except OSError as exc:
+        raise HTTPException(500, f"写入局域网模式失败: {exc}") from exc
+    subprocess.Popen([sys.executable, "-X", "utf8", "switch_mode.py", req.mode],
+                     cwd=str(tr.ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL,
+                     creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+    threading.Timer(0.8, lambda: os._exit(0)).start()
+    return {"ok": True, "mode": req.mode, "restarting": True}
+
+
 @app.post("/api/tasks/{tid}/reschedule")
 def reschedule(tid: str, body: dict):
     """改某个排队中任务的开始时间。"""
@@ -1391,12 +1532,14 @@ def _lan_ip() -> str:
 
 
 def main():
+    global listen_host
     ap = argparse.ArgumentParser()
     ap.add_argument("--listen", default="127.0.0.1:8080")
     args = ap.parse_args()
     host, _, port = args.listen.rpartition(":")
     host = host or "127.0.0.1"
     port = int(port)
+    listen_host = host
 
     import uvicorn
     def _safe(s: str) -> str:

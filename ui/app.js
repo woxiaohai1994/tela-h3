@@ -1152,19 +1152,48 @@ let lanShare;
 function lanShareContents() {
   if (!lanShare) return '<p class="muted" role="status">正在读取局域网地址…</p>';
   if (lanShare.error) return '<p class="muted" role="status">暂时无法读取局域网地址。</p>';
-  if (!lanShare.enabled) return '<p class="muted" role="status">主站共享未启用。退出旧后台后，用 start.bat lan-share 启动。</p>';
-  const addresses = lanShare.addresses.map(address => `<div class="lanAddress">
+  const addresses = (lanShare.addresses || []).map(address => `<div class="lanAddress">
     <input type="text" readonly aria-label="H3 局域网地址" value="${esc(address)}">
     <button type="button" data-do="copyLanAddress">复制</button></div>`).join('');
-  return addresses
-    ? `<p class="muted" role="status">局域网共享已启用。请从访问端打开下方地址，确认能访问后再添加到主站。</p>${addresses}`
-    : '<p class="muted" role="status">已开启共享模式，但本机的局域网 IPv4 地址无法连接服务。请检查网卡连接及后台的启动方式。</p>';
+  if (lanShare.mode === "local")
+    return `<p class="muted" role="status">本机模式：只有这台电脑能打开工作台。</p>
+      <div class="between">${btn("lanModeOn", "开启局域网访问", "", "primary")}</div>
+      <p class="muted">开启后同一网络的电脑和手机可用显示的地址打开。工作台没有账号鉴权，请只在可信网络使用。</p>`;
+  const off = btn("lanModeOff", "关闭局域网访问", "", "");
+  const share = lanShare.shared
+    ? "<p class=\"muted\" role=\"status\">主站共享已启用。请从访问端打开下方地址，确认能访问后再添加到主站。</p>"
+    : "<p class=\"muted\" role=\"status\">局域网访问已开启。同一网络的设备可用下方地址打开，无需密钥。主站接入需要主站共享模式。</p>";
+  if (!addresses)
+    return `${share}<p class="muted" role="status">本机的局域网 IPv4 地址暂时无法连接服务，请检查网卡连接。</p><div class="between">${off}</div>`;
+  return `${share}${addresses}<div class="between">${off}</div>`;
 }
 
 async function readLanShare() {
   lanShare = await api('lan-share').catch(() => ({error:true}));
   const panel = $('#lanShare');
   if (panel) panel.innerHTML = lanShareContents();
+}
+
+async function switchLanMode(mode) {
+  const panel = $('#lanShare');
+  if (panel) panel.innerHTML = '<p class="muted" role="status">正在重启后台，请稍候…</p>';
+  try {
+    await api('lan-mode', { mode });
+  } catch (e) {
+    toast(e.message);
+    return readLanShare();
+  }
+  toast(mode === "local" ? "正在关闭局域网访问" : "正在开启局域网访问");
+  await new Promise(r => setTimeout(r, 1500));
+  for (let i = 0; i < 60; i++) {
+    try {
+      await api('queue/state');
+      location.reload();
+      return;
+    } catch {}
+    await new Promise(r => setTimeout(r, 800));
+  }
+  toast("后台没有按时恢复，请手动运行 start.bat 后刷新页面");
 }
 
 function openDrawer(k) {
@@ -1258,7 +1287,12 @@ function reuse(t) {
   cfg.seed = p.seed < 0 ? "" : p.seed;
   cfg.batch = 1;
   schedule = "now";
-  prompt.value = workPrompt(p);
+  const kept = p.prompt_expanded || "";
+  aiPlan = kept
+    ? { text: kept, draft: p.prompt_draft || p.original_prompt || "", root: p.version?.root || "", parent: t.id }
+    : null;
+  prompt.value = kept ? (p.prompt_draft || workPrompt(p)) : workPrompt(p);
+  aiChip();
   closeViewer();
   closeDrawer();
   popup();
@@ -1274,6 +1308,18 @@ async function submit() {
   if (busy) return;
   const p = params();
   p.studio_prompt = true;
+  if (aiPlan?.text) {
+    // 采用扩写稿：直接把 H3 结构交给引擎，不再走工作室编译。
+    p.prompt = aiPlan.text;
+    p.draft = aiPlan.draft || prompt.value.trim();
+    p.expanded = aiPlan.text;
+    p.version_root = aiPlan.root || undefined;
+    p.version_parent = aiPlan.parent || undefined;
+    p.studio_prompt = false;
+    p.bindings = {};
+  } else {
+    p.draft = p.prompt;
+  }
   if (p.prompt.includes("【素材已缺失】") || p.prompt.includes("【缺失参考"))
     throw Error("请重新选择缺失的参考素材");
   if (frameMode && p.prompt.match(tagPattern))
@@ -2226,7 +2272,7 @@ function show(t) {
   if (!viewer.open) viewer.showModal();
   $("#download").href = t.result.url;
   $("#details").innerHTML =
-    `<h2>生成信息</h2><div class="between"><h3>提示词</h3>${ib("copyPrompt", "copy", "复制提示词")}</div><pre>${promptMarkup(workPrompt(p), tags)}</pre>` +
+    `<h2>生成信息</h2><div class="between"><h3>提示词</h3>${ib("copyPrompt", "copy", "复制提示词")}</div><pre>${promptMarkup(workPrompt(p), tags)}</pre><div id="versionPanel"></div>` +
     (selected.length
       ? '<h3>参考素材</h3><div class="wrap">' +
         selected
@@ -2293,6 +2339,7 @@ function show(t) {
     `<div class="between">随机种子 ${btn("copySeed", p.seed < 0 ? "旧记录未保存" : esc(p.seed) + " " + icon("copy"), "复制种子")}</div><details><summary>高级参数</summary>${Object.keys(opts).length ? detailRows(Object.fromEntries(Object.entries(opts).map(([k, v]) => [k, v.join(" · ")]))) : "旧作品未记录完整引擎参数"}</details>`;
   $(".viewerLayout").scrollTop = 0;
   $("#details").scrollTop = 0;
+  renderVersions(t);
   $("#film").innerHTML = playlist()
     .map(
       (x) =>
@@ -2622,6 +2669,10 @@ async function action(a, el) {
       const field = el.parentElement.querySelector('input');
       return copy(field.value,field);
     }
+    case "lanModeOn":
+      return switchLanMode("lan");
+    case "lanModeOff":
+      return switchLanMode("local");
     case "closeDrawer":
       closeDrawer();
       break;
@@ -2785,11 +2836,16 @@ async function action(a, el) {
         break;
       }
       if (ids(p).some((id) => !asset(id))) throw Error("原素材已缺失");
+      const expanded = p.prompt_expanded || "";
       await api("submit", {
         ...p,
-        prompt: p.studio_prompt ? displayPrompt(p) : p.prompt,
-        studio_prompt: !!p.studio_prompt,
-        bindings: p.studio_prompt ? bindingsFor(displayPrompt(p), libraryTags(ids(p))) : {},
+        prompt: expanded || (p.studio_prompt ? displayPrompt(p) : p.prompt),
+        studio_prompt: expanded ? false : !!p.studio_prompt,
+        bindings: p.studio_prompt && !expanded ? bindingsFor(displayPrompt(p), libraryTags(ids(p))) : {},
+        draft: p.prompt_draft || p.original_prompt || "",
+        expanded: expanded || undefined,
+        version_root: p.version?.root || undefined,
+        version_parent: t.id,
         seed: -1,
         scheduled_at: null,
         release_vram: false,
@@ -2803,6 +2859,47 @@ async function action(a, el) {
     case "closeViewer":
       closeViewer();
       break;
+    case "aiOpen":
+      return openAiExpand();
+    case "aiDrop":
+      aiPlan = null;
+      aiChip();
+      toast("已还原为原稿");
+      break;
+    case "aiRun":
+      return runAiExpand();
+    case "aiAdopt":
+      return adoptAi(false);
+    case "aiAdoptRun":
+      return adoptAi(true);
+    case "aiClose":
+      aiDialog.close();
+      break;
+    case "closeAiSetup":
+      aiSetupDialog.close();
+      break;
+    case "aiSetup":
+      return openAiSetup();
+    case "aiSave":
+      return saveAiSetup();
+    case "aiTest":
+      return testAiSetup();
+    case "aiReExpand":
+      if (!versionCtx) break;
+      return openAiExpand({ ...versionCtx });
+    case "verTab": {
+      const host = $("#versionPanel");
+      if (!host) break;
+      const v = el.dataset.v;
+      host.querySelectorAll("[data-do=verTab]").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+      const node = $("#versionText");
+      if (node)
+        node.innerHTML = promptMarkup(
+          v === "expanded" ? host.dataset.expanded : host.dataset.draft,
+          workReferenceTags(t?.params || {}),
+        );
+      break;
+    }
     case "info":
       viewer.classList.toggle("hideInfo");
       if (innerWidth <= 760 && !viewer.classList.contains("hideInfo"))
@@ -4951,6 +5048,290 @@ window.addEventListener("resize", hidePeek);
 window.addEventListener("resize", () => sizePreview());
 $("#inputs").addEventListener("scroll", hidePeek);
 prompt.addEventListener("scroll", hidePeek);
+prompt.addEventListener("input", () => {
+  if (aiPlan && prompt.value.trim() !== (aiPlan.draft || "").trim()) {
+    aiPlan = null;
+    aiChip();
+  }
+});
 
 init();
 document.querySelector("#editTheme").onclick=()=>continuationDialog.classList.toggle("light");
+
+/* ================================================================
+   AI 扩写 + 版本谱系
+   ================================================================ */
+let aiPlan = null;        // 本次要提交的扩写稿 {text, draft, root, parent}
+let aiPrevious = "";      // 上一次扩写稿，作为可选的上下文
+let aiBusy = false;
+let aiConfig = null;      // {active, providers}
+let versionCtx = null;    // 版本面板当前的上下文
+
+const aiDialog = $("#aiExpand");
+const aiSetupDialog = $("#aiSetup");
+const aiDraftEl = $("#aiDraft");
+const aiResultEl = $("#aiResult");
+const aiPrevEl = $("#aiPrev");
+const aiPrevRow = $("#aiPrevRow");
+const aiProviderEl = $("#aiProvider");
+const aiErrorEl = $("#aiError");
+const aiStatusEl = $("#aiStatus");
+
+function aiError(text) {
+  if (!aiErrorEl) return;
+  aiErrorEl.hidden = !text;
+  aiErrorEl.textContent = text || "";
+}
+function aiStatus(text) {
+  if (aiStatusEl) aiStatusEl.textContent = text || "";
+}
+function aiSections(text) {
+  return (String(text || "").match(/^(subject_definitions|summary|retention_analysis|detailed_description|integrated_multimodal_description|overall_soundscape|non_diegetic_music):/gm) || []).length;
+}
+function aiChip() {
+  const host = $("#aiChip");
+  if (!host) return;
+  const on = !!aiPlan?.text;
+  host.hidden = !on;
+  if (!on) return;
+  const n = aiSections(aiPlan.text);
+  host.innerHTML =
+    `<span class="aiChipTag">${icon("sparkles")}已采用扩写稿</span>` +
+    `<small>${n} 个字段 · ${aiPlan.text.length} 字符</small><span class="grow"></span>` +
+    btn("aiOpen", "查看") + btn("aiDrop", "还原原稿");
+}
+
+async function loadAiConfig() {
+  if (aiConfig) return aiConfig;
+  aiConfig = await api("prompt/settings");
+  aiProviderEl.innerHTML = aiConfig.providers
+    .map((p) => `<option value="${esc(p.slug)}"${p.has_key ? "" : " data-nokey=1"}>${esc(p.name)}${p.has_key ? "" : "（未配置）"}</option>`)
+    .join("");
+  aiProviderEl.value = aiConfig.active;
+  return aiConfig;
+}
+async function pickProviderOptions(force) {
+  const cfg = force ? await api("prompt/settings") : await loadAiConfig();
+  const keep = aiProviderEl.value;
+  aiProviderEl.innerHTML = cfg.providers
+    .map((p) => `<option value="${esc(p.slug)}">${esc(p.name)}${p.has_key ? "" : "（未配置）"}</option>`)
+    .join("");
+  aiProviderEl.value = cfg.providers.some((p) => p.slug === keep) ? keep : cfg.active;
+  return cfg;
+}
+
+async function openAiExpand(fromWork) {
+  aiError("");
+  aiStatus("");
+  let draft = "";
+  let root = "";
+  let parent = "";
+  if (fromWork) {
+    draft = fromWork.draft || "";
+    aiPrevious = fromWork.expanded || "";
+    root = fromWork.root || "";
+    parent = fromWork.id || "";
+  } else {
+    draft = aiPlan?.draft || prompt.value.trim();
+    aiPrevious = aiPlan?.text || aiPrevious || "";
+    root = aiPlan?.root || "";
+    parent = aiPlan?.parent || "";
+  }
+  aiDraftEl.value = draft;
+  aiResultEl.value = fromWork ? aiPrevious : aiPlan?.text || "";
+  aiPrevRow.hidden = !aiPrevious;
+  aiPrevEl.checked = !!aiPrevious;
+  aiDialog.dataset.root = root;
+  aiDialog.dataset.parent = parent;
+  aiDialog.dataset.mode = params().mode;
+  try {
+    const cfg = await pickProviderOptions(false);
+    const active = cfg.providers.find((p) => p.slug === aiProviderEl.value);
+    if (active && !active.has_key) aiStatus("还没有配置密钥，点右上角齿轮填一下");
+  } catch (e) {
+    aiStatus(e.message);
+  }
+  if (!aiDialog.open) aiDialog.showModal();
+  aiDraftEl.focus();
+  aiChip();
+}
+
+async function runAiExpand() {
+  if (aiBusy) return;
+  const draft = aiDraftEl.value.trim();
+  aiError("");
+  if (!draft) return aiError("先写下你的想法");
+  const p = params();
+  const useRefs = frameMode ? [] : [...refs];
+  aiBusy = true;
+  $("#aiRun").disabled = true;
+  aiStatus("正在扩写…");
+  try {
+    const data = await api("prompt/expand", {
+      draft,
+      mode: p.mode,
+      seconds: (p.frames || 73) / 24,
+      size: p.size,
+      refs: useRefs,
+      previous: aiPrevious || null,
+      include_previous: !!(aiPrevEl.checked && aiPrevious),
+      provider: aiProviderEl.value || undefined,
+    });
+    aiResultEl.value = data.text;
+    aiStatus(
+      `${data.model} · ${data.seconds} 秒` +
+        (data.complete ? "" : " · 字段不完整，建议再扩一次"),
+    );
+  } catch (e) {
+    aiError(e.message);
+    aiStatus("");
+  } finally {
+    aiBusy = false;
+    $("#aiRun").disabled = false;
+  }
+}
+
+function adoptAi(run) {
+  aiError("");
+  const text = aiResultEl.value.trim();
+  if (!text) return aiError("还没有扩写稿，先点「扩写」");
+  if (/^```/.test(text)) return aiError("扩写稿还带着代码块标记，请重新扩写");
+  aiPlan = {
+    text,
+    draft: aiDraftEl.value.trim(),
+    root: aiDialog.dataset.root || "",
+    parent: aiDialog.dataset.parent || "",
+  };
+  aiPrevious = text;
+  aiDialog.close();
+  aiChip();
+  if (run) return submit();
+  toast("已采用扩写稿 · 生成时直接交给引擎");
+}
+
+async function openAiSetup() {
+  const cfg = await pickProviderOptions(true);
+  aiConfig = cfg;
+  const pick = $("#aiPick");
+  pick.innerHTML = cfg.providers
+    .map((p) => `<option value="${esc(p.slug)}">${esc(p.name)}${p.has_key ? " ✓" : ""}</option>`)
+    .join("");
+  pick.value = aiProviderEl.value || cfg.active;
+  fillAiSetup();
+  $("#aiSetupNote").textContent = cfg.env_only
+    ? "当前通过环境变量读取，界面里的值不会覆盖它。"
+    : "密钥只保存在本机 config/llm.json，不会进入 git。";
+  if (!aiSetupDialog.open) aiSetupDialog.showModal();
+}
+
+function aiEntry() {
+  const slug = $("#aiPick").value;
+  return (aiConfig?.providers || []).find((p) => p.slug === slug) || {};
+}
+function fillAiSetup() {
+  const p = aiEntry();
+  $("#aiBase").value = p.base_url || "";
+  $("#aiPath").value = p.path_prefix || "/v1";
+  $("#aiModel").value = p.model || "";
+  $("#aiKey").value = "";
+  $("#aiKey").placeholder = p.has_key ? "已保存，留空则不修改" : "粘贴 API Key";
+  $("#aiProxy").value = p.proxy || "";
+}
+
+async function saveAiSetup() {
+  const body = {
+    slug: $("#aiPick").value,
+    active: $("#aiPick").value,
+    base_url: $("#aiBase").value.trim(),
+    path_prefix: $("#aiPath").value.trim() || "/v1",
+    model: $("#aiModel").value.trim(),
+    api_key: $("#aiKey").value.trim(),
+    proxy: $("#aiProxy").value.trim(),
+  };
+  aiConfig = await api("prompt/settings", body);
+  aiSetupDialog.close();
+  aiProviderEl.innerHTML = "";
+  await pickProviderOptions(true);
+  toast("扩写接口已保存");
+}
+
+async function testAiSetup() {
+  const slug = $("#aiPick").value;
+  const body = {
+    slug,
+    base_url: $("#aiBase").value.trim(),
+    path_prefix: $("#aiPath").value.trim() || "/v1",
+    model: $("#aiModel").value.trim(),
+    proxy: $("#aiProxy").value.trim(),
+  };
+  if ($("#aiKey").value.trim()) body.api_key = $("#aiKey").value.trim();
+  const note = $("#aiSetupNote");
+  note.textContent = "正在测试…";
+  try {
+    // 先在内存里保存，再探活，避免用户为了测试还得先点保存
+    aiConfig = await api("prompt/settings", body);
+    const r = await api("prompt/test", { provider: slug });
+    note.textContent = `连通 · ${r.model} · ${r.seconds} 秒 · ${r.reply}`;
+  } catch (e) {
+    note.textContent = "失败：" + e.message;
+  }
+}
+
+async function renderVersions(t) {
+  const host = $("#versionPanel");
+  if (!host || !t) return;
+  let data;
+  try {
+    data = await api("versions/" + encodeURIComponent(t.id));
+  } catch {
+    host.innerHTML = "";
+    return;
+  }
+  if (current?.id !== t.id || !document.body.contains(host)) return;
+  const p = t.params || {};
+  const draft = p.prompt_draft || p.original_prompt || "";
+  const expanded = p.prompt_expanded || "";
+  const rows = data.versions || [];
+  const tags = workReferenceTags(p);
+  versionCtx = { id: t.id, draft, expanded, root: data.root };
+  host.dataset.draft = draft;
+  host.dataset.expanded = expanded;
+  host.innerHTML =
+    `<div class="between"><h3>版本</h3><small>${rows.length > 1 ? rows.length + " 个版本" : "首次生成"}</small></div>` +
+    (expanded
+      ? `<div class="versionTabs" role="tablist"><button data-do="verTab" data-v="draft">原稿</button>` +
+        `<button data-do="verTab" data-v="expanded" class="on">扩写稿</button></div>`
+      : "") +
+    `<pre id="versionText">${promptMarkup(expanded || draft, tags)}</pre>` +
+    (rows.length > 1
+      ? `<ol class="versionList">` +
+        rows
+          .map(
+            (r) =>
+              `<li class="${r.id === t.id ? "on" : ""}"><button data-task="${esc(r.id)}" data-do="viewTask">` +
+              `<b>第 ${r.index} 版</b><small>${esc(date(r.created))} · ${
+                { done: "成片", running: "生成中", queued: "排队", failed: "失败", cancelled: "已取消" }[r.status] || r.status
+              }${r.expanded ? " · 扩写" : " · 原稿直出"}</small></button></li>`,
+          )
+          .join("") +
+        `</ol>`
+      : "") +
+    `<div class="wrap">` +
+    btn("aiReExpand", "回到原稿再扩写", "从这份原稿重新扩写，可带上当前扩写稿作为上下文", "primary") +
+    `</div><p class="muted">同一条原稿的每次生成都会记在这里，方便对比提示词和成片。</p>`;
+  const note = $("#versionText");
+  if (note) note.dataset.v = expanded ? "expanded" : "draft";
+}
+
+$("#aiPick")?.addEventListener("change", fillAiSetup);
+aiDraftEl?.addEventListener("keydown", (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+    e.preventDefault();
+    runAiExpand();
+  }
+});
+$("#aiProvider")?.addEventListener("change", () => {
+  const item = (aiConfig?.providers || []).find((p) => p.slug === aiProviderEl.value);
+  if (item && !item.has_key) aiStatus("这个供应商还没填密钥，点齿轮配置");
+});
+aiChip();

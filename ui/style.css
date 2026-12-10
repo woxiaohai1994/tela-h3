@@ -2716,3 +2716,248 @@ dialog::backdrop {
   margin-block: 8px;
 }
 .lanAddress input { min-width: 0; }
+
+/* ---------------- AI 扩写 ---------------- */
+.aiChip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 10px;
+  padding: 7px 10px 7px 12px;
+  border: 1px solid #bda1ff33;
+  background: #bda1ff12;
+  border-radius: 11px;
+  font-size: 13px;
+}
+.aiChip small {
+  color: var(--muted);
+}
+.aiChipTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--accent);
+  font-weight: 600;
+}
+.aiChip button {
+  background: #ffffff0d;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+.aiDialog {
+  width: min(1020px, 94vw);
+  max-height: 88dvh;
+  padding: 0;
+  display: none;
+  flex-direction: column;
+  overflow: hidden;
+}
+.aiDialog[open] {
+  display: flex;
+}
+.aiDialog .bar {
+  border-bottom: 1px solid var(--line);
+}
+.aiDialog .bar h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.aiDialog .bar select {
+  background: #ffffff0d;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 9px;
+  font-size: 13px;
+}
+.aiPanes {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1px;
+  background: var(--line);
+  min-height: 0;
+  flex: 1;
+}
+.aiPane {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px 18px;
+  background: #1c1d22;
+  min-height: 0;
+}
+.aiPane > span {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.aiPane > span small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.aiPane textarea {
+  flex: 1;
+  min-height: 220px;
+  resize: none;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #141519;
+  padding: 12px 14px;
+  font: 13px/1.7 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  color: var(--text);
+}
+.aiPane textarea:focus-visible,
+.aiForm input:focus-visible,
+.aiForm select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.aiRow {
+  padding: 12px 20px;
+  border-top: 1px solid var(--line);
+}
+.aiKeep {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.aiKeep input {
+  margin: 3px 0 0;
+  accent-color: var(--accent);
+}
+.aiKeep span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.aiKeep small {
+  color: var(--muted);
+  font-size: 12px;
+}
+.aiError {
+  margin: 0;
+  padding: 10px 20px;
+  background: #ff6a5e1a;
+  color: #ffb0a8;
+  font-size: 13px;
+}
+.aiFoot {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 13px 20px;
+  border-top: 1px solid var(--line);
+}
+.aiFoot small {
+  color: var(--muted);
+}
+.aiFoot button {
+  background: #ffffff0d;
+  padding: 8px 16px;
+}
+.aiFoot button.primary {
+  background: var(--accent);
+  color: #201530;
+  font-weight: 600;
+}
+.aiFoot button:disabled {
+  opacity: 0.55;
+}
+.aiForm {
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px;
+}
+.aiForm label {
+  display: grid;
+  grid-template-columns: 92px 1fr;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.aiForm input,
+.aiForm select {
+  background: #141519;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 9px 11px;
+  font-size: 13px;
+}
+.aiSetup {
+  width: min(560px, 94vw);
+}
+@media (max-width: 860px) {
+  .aiPanes {
+    grid-template-columns: 1fr;
+  }
+  .aiPane textarea {
+    min-height: 150px;
+  }
+}
+
+/* ---------------- 版本 ---------------- */
+.versionTabs {
+  display: flex;
+  gap: 6px;
+  margin: 10px 0 8px;
+}
+.versionTabs button {
+  background: #ffffff0d;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 5px 12px;
+  font-size: 12px;
+}
+.versionTabs button.on {
+  background: #bda1ff22;
+  border-color: #bda1ff55;
+  color: var(--accent);
+}
+#versionText {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #141519;
+  font: 12px/1.65 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.versionList {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.versionList button {
+  width: 100%;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  background: #ffffff08;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  padding: 8px 12px;
+  text-align: left;
+}
+.versionList button:hover {
+  background: #ffffff14;
+}
+.versionList li.on button {
+  border-color: #bda1ff55;
+  background: #bda1ff14;
+}
+.versionList b {
+  font-size: 13px;
+  font-weight: 600;
+}
+.versionList small {
+  color: var(--muted);
+  font-size: 12px;
+}
