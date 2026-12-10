@@ -224,6 +224,32 @@ def check_encoder_layout(path: Path) -> None:
         raise TelaError(f"文本编码器异常 {path}，请核对官方 SHA-256。{exc}") from exc
 
 
+def _utf8_prompt_args(args: list) -> list:
+    """Windows 把非 ASCII 的 argv 按 ANSI 码页交给 tela.exe，中文提示词会变成
+    乱码，条件等于丢失（画面退化成无关内容）。这类提示词改写进 UTF-8 文件，
+    改传 --prompt @文件，引擎按 UTF-8 读取，语义正常。ASCII 提示词原样传递。"""
+    out = [str(a) for a in args]
+    for i, a in enumerate(out):
+        if a not in ("--prompt", "--prompt-neg") or i + 1 >= len(out):
+            continue
+        value = out[i + 1]
+        if value.startswith("@") or value.isascii():
+            continue
+        folder = ROOT / "downloads" / ".prompts"
+        folder.mkdir(parents=True, exist_ok=True)
+        cutoff = time.time() - 3600
+        for stale in folder.glob("prompt-*.txt"):
+            try:
+                if stale.stat().st_mtime < cutoff:
+                    stale.unlink()
+            except OSError:
+                pass
+        path = folder / f"prompt-{uuid.uuid4().hex}.txt"
+        path.write_text(value, encoding="utf-8", newline="\n")
+        out[i + 1] = "@" + str(path)
+    return out
+
+
 def run_tela(args: list, *, timeout: int = 3600,
              on_progress: Optional[Callable[[str], None]] = None,
              cancel_flag: Optional[threading.Event] = None) -> RenderResult:
@@ -239,7 +265,7 @@ def run_tela(args: list, *, timeout: int = 3600,
     encoder = MODELS_DIR / "text_encoders" / "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
     if encoder.exists():
         check_encoder_layout(encoder)
-    cmd = [str(TELA_EXE), "render"] + [str(a) for a in args]
+    cmd = [str(TELA_EXE), "render"] + _utf8_prompt_args(args)
     t0 = time.time()
     lines = []
     proc = None
