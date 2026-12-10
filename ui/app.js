@@ -497,10 +497,11 @@ function resizePrompt() {
 }
 function tile(id, label, action) {
   const a = asset(id);
-  return `<button type="button" class="tile ${a ? "filled" : ""}" aria-label="${esc(label || a?.tag || "添加素材")}" data-do="${action}" data-id="${id || ""}" title="${esc(a ? "" : label)}">${a?.kind === "image" ? `<img src="${assetUrl(a)}" alt="">` : icon(a ? "file" : "plus")}${label || a ? `<span>${label || esc(a.tag)}</span>` : ""}</button>`;
+  return `<button type="button" class="tile ${a ? "filled" : ""}" aria-label="${esc(label || "添加素材")}" data-do="${action}" data-id="${id || ""}" title="${esc(a ? "" : label)}">${a ? thumb(a) : icon("plus")}${label ? `<span>${esc(label)}</span>` : ""}</button>`;
 }
-function referenceTiles(selected,label=()=>"",action="remove"){
-  return selected.map(id=>tile(id,label(id),action)).join("")+tile(null,"","assets");
+function referenceTiles(selected, tags, action = "remove") {
+  return selected.map((id) => tile(id, referenceName(tags.get(id)), action)).join("") +
+    tile(null, "", "assets");
 }
 const modelNames={int4:"INT4 · W4A8",nvfp4:"NVFP4",int8:"INT8"};
 function modelKey(){return mode()==="ref2va"?"ref2va":"fl2va"}
@@ -585,7 +586,7 @@ function controls() {
     ? tile(first, "首帧", "first") +
       ib("swap", "arrow-left-right", "交换首尾帧") +
       tile(last, "尾帧", "last")
-    : referenceTiles(refs);
+    : referenceTiles(refs, referenceTags(refs));
   $("#mode").innerHTML = chip(
     frameMode ? "keyframes" : "reference",
     frameMode ? "首尾帧" : "全能参考",
@@ -714,7 +715,7 @@ function resolveSize() {
     }
     aspect = r ? nearest(r) : "16:9";
     sizeNote = r
-      ? "跟随 " + a.tag + (aspect ? " · " + aspect : "")
+      ? "跟随 " + (frameMode ? (a.id === first ? "首帧" : "尾帧") : referenceName(referenceTags(refs).get(a.id))) + (aspect ? " · " + aspect : "")
       : a
         ? "无法读取画幅，使用 16:9"
         : "无画面参考 · 16:9";
@@ -917,15 +918,16 @@ function popup(name = "", keep = false) {
       easing: "cubic-bezier(.2,.8,.2,1)",
     });
   box.className = ["mode", "mention"].includes(name) ? "compact" : "";
-  if (name === "mention")
+  if (name === "mention") {
+    const tags = referenceTags(refs);
     box.innerHTML =
       assets
         .map(
           (a) =>
-            `<button class="menu" data-mention="${a.id}">${thumb(a)}${esc(a.tag)}　${esc(a.name.slice(0, 24))}</button>`,
+            `<button class="menu" data-mention="${a.id}">${thumb(a)}${tags.has(a.id) ? esc(tags.get(a.id)) + "　" : ""}${esc(a.name.slice(0, 24))}</button>`,
         )
         .join("") || menu("assets", "添加素材");
-  else
+  } else
     box.innerHTML =
       `<div class="bar" style="padding:0 0 10px"><h2>${name === "duration" ? "视频时长" : name === "quality" ? "推理质量" : "生成设置"}</h2><span class="grow"></span>${name === "settings" ? btn("reset", "恢复默认", "", "link") : ""}${ib("dismiss", "x", "收起")}</div>` +
       (name === "settings"
@@ -987,21 +989,22 @@ function setChoice(k, v) {
   if (pop === "settings") syncSizeChoices();
   else popup();
 }
-function changeEditReference(opt,id,next=null){
-  const old=editTag(opt,id),index=opt.refs.indexOf(id);
-  if(index<0 || next===id)return;
-  if(next&&opt.refs.includes(next))throw Error("该素材已在使用");
-  if(next&&asset(next)?.kind!==asset(id)?.kind)throw Error("请选择同类型素材");
-  opt.refs.splice(index,1);
-  if(next){
-    addReference(opt,next);
-    opt.refs.splice(opt.refs.indexOf(next),1);
-    opt.refs.splice(index,0,next);
+function changeEditReference(opt, id, next = null) {
+  const index = opt.refs.indexOf(id);
+  if (index < 0 || next === id) return;
+  if (next && opt.refs.includes(next)) throw Error("该素材已在使用");
+  if (next && asset(next)?.kind !== asset(id)?.kind) throw Error("请选择同类型素材");
+  const tag = editTag(opt, id);
+  if (next) {
+    opt.refs[index] = next;
+    opt.bindings[tag] = next;
+  } else {
+    opt.refs.splice(index, 1);
+    opt.text = (opt.text || "").replace(tagPattern, (t) => t === tag ? "" : t);
+    if (!opt.text.trim()) opt.text = "";
+    delete opt.bindings[tag];
   }
-  opt.text=(opt.text||"").replace(/@(?:图|视频|音频)\d+/g,t=>t===old?(next?editTag(opt,next):""):t);
-  if(!opt.text.trim()) opt.text="";
-  delete opt.bindings[old];
-  if(continuationInfo?.opt===opt) editStory.value=opt.text;
+  if (continuationInfo?.opt === opt) editStory.value = opt.text;
 }
 function editingAssets(){return continuationDialog.open && drawer==="assets"}
 function pick(id) {
@@ -1149,15 +1152,18 @@ function openDrawer(k) {
   $("#drawer").showModal();
 }
 function drawDrawer() {
+  const editing = editingAssets();
+  const opt = editing ? continuationSettings().opt : null;
+  const selected = opt?.refs || refs;
+  const frames = !editing && frameMode;
+  const tags = editing ? editReferenceTags(opt) : referenceTags(frames ? [first, last] : selected);
   $("#drawerTitle").textContent = {
-    assets: replacing ? "替换 " + asset(replacing)?.tag : "素材库",
+    assets: replacing ? "替换 " + referenceName(tags.get(replacing)) : "素材库",
     queue: "任务列表",
     prefs: "工作台设置",
     trash: "回收站",
   }[drawer];
   let html = "";
-  const editing=editingAssets(), selected=editing?continuationSettings().opt.refs:refs;
-  const frames=!editing && frameMode;
   if (drawer === "assets")
     html =
       `<div class="assetTools"><button class="dropZone" data-do="upload">${icon("upload")}<strong id="uploadLabel">拖入素材或点击上传</strong><small>图片、视频、音频 · 支持多选和 Ctrl + V 粘贴</small></button>
@@ -1167,10 +1173,14 @@ function drawDrawer() {
         .filter((a) => !replacing || a.kind === asset(replacing)?.kind)
         .slice()
         .reverse()
-        .map(
-          (a) =>
-            `<div class="asset"><button data-pick="${a.id}" class="${(frames?ids(params()):selected).includes(a.id) ? "on" : ""}">${a.kind === "image" ? `<img loading="lazy" src="${assetUrl(a)}" alt="">` : icon("file")}<span>${esc(a.tag)}<br><small>${esc(a.name)}</small></span>${!frames && selected.includes(a.id) ? '<b class="order">✓ ' + (selected.indexOf(a.id) + 1) + "</b>" : ""}</button>${editing?"":btn("delete", icon("trash-2"), "删除素材")}</div>`,
-        )
+        .map((a) => {
+          const name = referenceName(tags.get(a.id));
+          return `<div class="asset">
+            ${previewButton(a, name || a.name, "assetPreview", true)}
+            <button type="button" data-pick="${a.id}" aria-pressed="${!!name}">${name ? `<span>${esc(name)}<br><small>${esc(a.name)}</small></span><b class="order" aria-hidden="true">✓</b>` : `<span>${esc(a.name)}</span>`}</button>
+            ${editing ? "" : btn("delete", icon("trash-2"), "删除素材")}
+          </div>`;
+        })
         .join("");
   if (drawer === "prefs")
     html = `<label class="field">悬停静音预览<input id="hoverPref" type="checkbox" ${prefs.hover ? "checked" : ""}></label><label class="field">播放器循环播放<input id="loopPref" type="checkbox" ${prefs.loop ? "checked" : ""}></label><p class="muted">悬停预览只播放一次。播放器中按空格暂停，左右逐帧，上下切换作品，F 全屏，M 静音，L 切换循环。</p>`;
@@ -1222,7 +1232,7 @@ function reuse(t) {
   cfg.seed = p.seed < 0 ? "" : p.seed;
   cfg.batch = 1;
   schedule = "now";
-  prompt.value = displayPrompt(p);
+  prompt.value = workPrompt(p);
   closeViewer();
   closeDrawer();
   popup();
@@ -1238,11 +1248,15 @@ async function submit() {
   if (busy) return;
   const p = params();
   p.studio_prompt = true;
-  p.bindings = bindingsFor(p.prompt);
   if (p.prompt.includes("【素材已缺失】") || p.prompt.includes("【缺失参考"))
     throw Error("请重新选择缺失的参考素材");
   if (frameMode && p.prompt.match(tagPattern))
     throw Error("首尾帧模式请直接描述画面，或切回全能参考使用引用");
+  const bindings = bindingsFor(p.prompt);
+  if ((p.prompt.match(tagPattern) || []).some((tag) => !bindings[tag]))
+    throw Error("请先添加提示词引用的素材，或删除未匹配的编号");
+  p.prompt = remap(p.prompt, bindings);
+  p.bindings = Object.fromEntries(Object.values(bindings).map((id) => [asset(id).tag, id]));
   if (!p.prompt) throw Error("请先填写提示词");
   if (frameMode && !first && !last) throw Error("请至少选择一张首帧或尾帧");
   if (!Number.isInteger(p.seed) || p.seed < -1 || p.seed > 2147483647)
@@ -1251,8 +1265,6 @@ async function submit() {
     throw Error("批量数量为 1 至 20");
   Object.assign(p, planPayload(schedule, when, idleMinutes, releaseVram));
   if (presets.installed.legacy) delete p.family;
-  if (p.mode === "t2v" && /@(?:图|视频|音频)\d+/.test(p.prompt))
-    throw Error("提示词含素材标签，请先选择参考素材");
   const total = cfg.batch;
   busy = true;
   popup();
@@ -1367,9 +1379,10 @@ function insertAtomic(tag) {
   continuationInfo.opt.text = editStory.value;
 }
 editStory.onpaste = (e) => {
-  if (e.clipboardData.files.length) return;
+  const text = e.clipboardData.getData("text/plain");
+  if (!text && e.clipboardData.files.length) return;
   e.preventDefault();
-  document.execCommand("insertText", false, e.clipboardData.getData("text/plain"));
+  document.execCommand("insertText", false, text);
 };
 $("#editUpload").onclick = () => {
   openDrawer("assets");
@@ -1377,15 +1390,17 @@ $("#editUpload").onclick = () => {
 };
 
 function editTag(opt, id) {
-  return Object.keys(opt.bindings).find((t) => opt.bindings[t] === id) || asset(id)?.tag || "素材缺失";
+  return Object.keys(opt.bindings || {}).find((t) => opt.bindings[t] === id) || asset(id)?.tag || "素材缺失";
+}
+function editReferenceTags(opt) {
+  return new Map((opt.refs || []).map((id) => [id, editTag(opt, id)]));
 }
 function addReference(opt, id) {
   if (opt.refs.includes(id)) return;
-  const a = asset(id);
-  let tag = a.tag;
-  while (opt.bindings[tag] && opt.bindings[tag] !== id)
-    tag = tag.replace(/\d+$/, (n) => String(Number(n) + 1));
-  opt.bindings[tag] = id;
+  const prefix = "@" + referenceLabels[asset(id).kind];
+  let number = 1;
+  while (opt.bindings[prefix + number]) number++;
+  opt.bindings[prefix + number] = id;
   opt.refs.push(id);
 }
 function insertEditTag(id) {
@@ -1800,7 +1815,7 @@ function routeEdit(s) {
 function updateContinuation() {
   const s = continuationInfo;
   if (!s?.plan) return;
-  const html = referenceTiles(s.opt.refs, (id) => esc(editTag(s.opt, id)), "editMention");
+  const html = referenceTiles(s.opt.refs, editReferenceTags(s.opt), "editMention");
   if ($("#editRefs").innerHTML !== html) $("#editRefs").innerHTML = html;
   paintMarks(s);
   syncMark(s);
@@ -2179,12 +2194,13 @@ function show(t) {
   current = t;
   const p = t.params,
     opts = p.engine_options || {},
-    selected = ids(p);
+    selected = ids(p),
+    tags = workReferenceTags(p);
   hidePeek();
   if (!viewer.open) viewer.showModal();
   $("#download").href = t.result.url;
   $("#details").innerHTML =
-    `<h2>生成信息</h2><div class="between"><h3>提示词</h3>${ib("copyPrompt", "copy", "复制提示词")}</div><pre>${promptMarkup(raw(p), true)}</pre>` +
+    `<h2>生成信息</h2><div class="between"><h3>提示词</h3>${ib("copyPrompt", "copy", "复制提示词")}</div><pre>${promptMarkup(workPrompt(p), tags)}</pre>` +
     (selected.length
       ? '<h3>参考素材</h3><div class="wrap">' +
         selected
@@ -2195,9 +2211,9 @@ function show(t) {
                   ? i === 0 && p.first_frame
                     ? "首帧"
                     : "尾帧"
-                  : "参考 " + (i + 1);
+                  : referenceName(tags.get(id));
             return a
-              ? `<a target="_blank" rel="noopener" href="${assetUrl(a)}" title="${esc(a.name)}">${a.kind === "image" ? `<img class="mini" src="${assetUrl(a)}" alt="">` : icon("file")}${label}</a>`
+              ? previewButton(a, label, "workRefPreview")
               : "素材已缺失";
           })
           .join("") +
@@ -2596,7 +2612,7 @@ async function action(a, el) {
       break;
     case "clearRefs":
       if(editingAssets()){const {opt}=continuationSettings();for(const id of [...opt.refs])changeEditReference(opt,id);updateContinuation();drawDrawer();break}
-      for (const id of [...refs]) removeReference(id);
+      changeReferences([]);
       drawDrawer();
       break;
     case "upload":
@@ -2617,21 +2633,16 @@ async function action(a, el) {
         "DELETE",
       );
       syncAssetList(result.all);
-      refs = refs.filter((x) => x !== id);
-      if (first === id) first = null;
-      if (last === id) last = null;
       const after = JSON.stringify([prompt.value, refs, first, last]);
       controls();
       drawDrawer();
       toast("素材已移入回收站", async () => {
-        const unchanged =
-          after === JSON.stringify([prompt.value, refs, first, last]);
         await changeAsset(file, "restore");
-        if (unchanged) {
-          prompt.value = before.text;
+        if (after === JSON.stringify([prompt.value, refs, first, last])) {
           refs = before.refs;
           first = before.first;
           last = before.last;
+          prompt.value = before.text;
           controls();
           if (drawer === "assets") drawDrawer();
         }
@@ -2741,7 +2752,7 @@ async function action(a, el) {
         ...p,
         prompt: p.studio_prompt ? displayPrompt(p) : p.prompt,
         studio_prompt: !!p.studio_prompt,
-        bindings: p.studio_prompt ? bindingsFor(displayPrompt(p)) : {},
+        bindings: p.studio_prompt ? bindingsFor(displayPrompt(p), libraryTags(ids(p))) : {},
         seed: -1,
         scheduled_at: null,
         release_vram: false,
@@ -2805,7 +2816,7 @@ async function action(a, el) {
       $("#capture").close();
       break;
     case "copyPrompt":
-      return copy(raw(t.params));
+      return copy(workPrompt(t.params));
     case "copySeed":
       if (t.params.seed >= 0) return copy(t.params.seed);
       break;
@@ -2967,7 +2978,7 @@ $("#drawer").onclick = (e) => {
     closeDrawer();
 };
 
-const canImport = () => continuationDialog.open ? !continuationSettings().hard : !viewer.open && (!drawer || drawer === "assets");
+const canImport = () => !lightbox.open && (continuationDialog.open ? !continuationSettings().hard : !viewer.open && (!drawer || drawer === "assets"));
 function clearDrag() {
   document.body.classList.remove("dragging");
   all(".dropTarget").forEach((x) => x.classList.remove("dropTarget"));
@@ -3013,7 +3024,7 @@ document.ondrop = (e) => {
   else upload([...e.dataTransfer.files], true, target);
 };
 document.onpaste = (e) => {
-  if (!canImport()) return;
+  if (e.defaultPrevented || !canImport()) return;
   const files = [...e.clipboardData.files];
   if (!files.length) return; // Preserve normal text editing.
   e.preventDefault();
@@ -3349,8 +3360,9 @@ async function refresh() {
       historyRows = (
         await api("history?limit=5000&compact=true")
       ).history.filter((t) => t.result?.url?.endsWith(".mp4"));
+      const previous = assets;
       const newer = (await api("assets")).assets;
-      if (JSON.stringify(newer) !== JSON.stringify(assets)) {
+      if (assets === previous && JSON.stringify(newer) !== JSON.stringify(previous)) {
         syncAssetList(newer);
         controls();
         if (drawer === "assets") drawDrawer();
@@ -3403,7 +3415,7 @@ async function init() {
     first = asset(saved.first)?.id || null;
     last = asset(saved.last)?.id || null;
     frameMode = saved.frameMode;
-    prompt.value = remap(saved.text, saved.bindings);
+    prompt.value = remap(saved.text, saved.bindings, referenceTags(refs));
   }
   columns();
   controls();
@@ -4111,13 +4123,12 @@ planner.addEventListener("click", async (e) => {
 });
 
 function syncAssetList(next) {
-  const previous = assets,
-    text = prompt.value;
+  const available = new Set(next.map((a) => a.id));
+  if (refs.some((id) => !available.has(id)))
+    changeReferences(refs.filter((id) => available.has(id)));
+  if (!available.has(first)) first = null;
+  if (!available.has(last)) last = null;
   assets = next;
-  prompt.value = text.replace(/@(?:图|视频|音频)[0-9]+/g, (tag) => {
-    const old = previous.find((a) => a.tag === tag);
-    return old ? asset(old.id)?.tag || "" : tag;
-  });
 }
 async function changeAsset(file, action) {
   const r = await api(
@@ -4205,6 +4216,20 @@ async function changeWorks(keys, actionName) {
   );
 }
 const tagPattern = /@(?:图|视频|音频)\d+/g;
+const referenceLabels = { image: "图", video: "视频", audio: "音频" };
+const referenceName = (tag) => tag?.replace(/^@/, "") || "";
+function referenceTags(selected) {
+  const tags = new Map();
+  const counts = { image: 0, video: 0, audio: 0 };
+  for (const id of selected) {
+    const a = asset(id);
+    if (a && !tags.has(id)) tags.set(id, "@" + referenceLabels[a.kind] + ++counts[a.kind]);
+  }
+  return tags;
+}
+function libraryTags(selected) {
+  return new Map(selected.filter(asset).map((id) => [id, asset(id).tag]));
+}
 const headings = {
   subject_definitions: "主体",
   summary: "概述",
@@ -4214,14 +4239,14 @@ const headings = {
   overall_soundscape: "环境声",
   non_diegetic_music: "配乐",
 };
-function readable(text, selected = refs) {
+function readable(text, selected, tags = libraryTags(selected)) {
   const labels = { Picture: "image", Video: "video", Audio: "audio" };
   return String(text || "")
     .replace(/<(Picture|Video|Audio) (\d+)>/g, (_, kind, n) => {
       const id = selected.filter((id) => asset(id)?.kind === labels[kind])[
         +n - 1
       ];
-      return asset(id)?.tag || "【缺失参考" + n + "】";
+      return tags.get(id) || "【缺失参考" + n + "】";
     })
     .replace(
       /^(subject_definitions|summary|retention_analysis|detailed_description|integrated_multimodal_description|overall_soundscape|non_diegetic_music):[ \t]*/gim,
@@ -4233,9 +4258,11 @@ function readable(text, selected = refs) {
     .replaceAll("<d>", "【对白】")
     .replaceAll("</d>", "【对白结束】");
 }
-function remap(text, bindings) {
+function remap(text, bindings, tags) {
   return text.replace(tagPattern, (tag) =>
-    bindings?.[tag] ? asset(bindings[tag])?.tag || "【素材已缺失】" : tag,
+    bindings?.[tag]
+      ? (tags ? tags.get(bindings[tag]) : asset(bindings[tag])?.tag) || "【素材已缺失】"
+      : tag,
   );
 }
 function displayPrompt(p) {
@@ -4249,6 +4276,16 @@ function displayPrompt(p) {
     text = text.replace(/<Picture (\d+)>/g, (m, n) => frames[n - 1] || m);
   }
   return readable(text, p.refs || []);
+}
+function workReferenceTags(p) {
+  return p.edit_version ? editReferenceTags(p) : referenceTags(p.refs || []);
+}
+function workPrompt(p) {
+  const tags = workReferenceTags(p);
+  if (p.edit_version && p.bindings)
+    return remap(p.original_prompt || editLabels[p.direction], p.bindings, tags);
+  const text = displayPrompt(p);
+  return remap(text, bindingsFor(text, libraryTags(p.refs || [])), tags);
 }
 const thumb = (a) =>
   a.kind === "image"
@@ -4267,14 +4304,18 @@ function chipHTML(a) {
     "</span></span>"
   );
 }
-function promptMarkup(text, history = false) {
+function previewButton(a, label, className, thumbnailOnly = false) {
+  return `<button type="button" class="${className}" data-preview-asset="${esc(a.id)}" data-preview-label="${esc(label)}" aria-label="预览 ${esc(label)}" title="${esc(a.name)}">${thumb(a)}${thumbnailOnly ? "" : `<span>${esc(label)}</span>`}</button>`;
+}
+function promptMarkup(text, tags) {
+  const bindings = bindingsFor(text, tags);
   return esc(text).replace(tagPattern, (tag) => {
-    const a = assets.find((x) => x.tag === tag);
-    return a && (history || !frameMode) ? chipHTML(a) : tag;
+    const a = asset(bindings[tag]);
+    return a ? chipHTML({ ...a, tag }) : tag;
   });
 }
 // Serialize atomic references by asset identity, including partial selections.
-function plain(root) {
+function plain(root, tags = referenceTags(refs)) {
   let out = "";
   for (const node of root.childNodes) {
     if (node.nodeType === 3) {
@@ -4283,7 +4324,7 @@ function plain(root) {
     }
     if (node.nodeType !== 1) continue;
     if (node.dataset.ref) {
-      out += asset(node.dataset.ref)?.tag || "【素材已缺失】";
+      out += tags.get(node.dataset.ref) || "【素材已缺失】";
       continue;
     }
     if (node.tagName === "BR") {
@@ -4291,7 +4332,7 @@ function plain(root) {
       continue;
     }
     if (/^(DIV|P)$/.test(node.tagName) && node.previousSibling) out += "\n";
-    out += plain(node);
+    out += plain(node, tags);
   }
   return out.replace(/\u00a0/g, " ");
 }
@@ -4300,7 +4341,8 @@ Object.defineProperty(prompt, "value", {
     return plain(prompt);
   },
   set(text) {
-    prompt.innerHTML = promptMarkup(readable(text));
+    const tags = frameMode ? new Map() : referenceTags(refs);
+    prompt.innerHTML = promptMarkup(readable(text, refs, tags), tags);
     savedRange = null;
     prompt.scrollTop = 0;
   },
@@ -4311,13 +4353,9 @@ let savedRange = null,
   previewAnchor = null,
   openTimer,
   closeTimer;
-function bindingsFor(text) {
-  const map = {};
-  for (const tag of text.match(tagPattern) || []) {
-    const a = assets.find((x) => x.tag === tag);
-    if (a) map[tag] = a.id;
-  }
-  return map;
+function bindingsFor(text, tags = referenceTags(refs)) {
+  const used = new Set(text.match(tagPattern) || []);
+  return Object.fromEntries([...tags].filter(([, tag]) => used.has(tag)).map(([id, tag]) => [tag, id]));
 }
 function rememberRange() {
   const s = getSelection();
@@ -4359,7 +4397,7 @@ function insertReference(id, mention = false) {
   document.execCommand(
     "insertHTML",
     false,
-    chipHTML(a).replace(
+    chipHTML({ ...a, tag: referenceTags(refs).get(id) }).replace(
       'class="refChip"',
       'class="refChip" data-inserted="1"',
     ) + "&#32;",
@@ -4383,10 +4421,7 @@ function insertReference(id, mention = false) {
 }
 function chipify() {
   if (composing || frameMode) return;
-  const text = prompt.value;
-  const found = Object.values(bindingsFor(text));
-  const added = found.filter((id) => !refs.includes(id));
-  refs.push(...added);
+  const tags = referenceTags(refs);
   const walker = document.createTreeWalker(prompt, NodeFilter.SHOW_TEXT),
     nodes = [];
   while (walker.nextNode())
@@ -4397,11 +4432,10 @@ function chipify() {
       nodes.push(walker.currentNode);
   for (const n of nodes) {
     const t = document.createElement("template");
-    t.innerHTML = promptMarkup(n.data);
+    t.innerHTML = promptMarkup(n.data, tags);
     if (t.content.querySelector(".refChip")) n.replaceWith(t.content);
   }
-  if (added.length) controls();
-  else resizePrompt();
+  resizePrompt();
 }
 prompt.addEventListener("compositionstart", () => (composing = true));
 prompt.addEventListener("compositionend", () => {
@@ -4438,16 +4472,15 @@ prompt.addEventListener("beforeinput", (e) => {
   }
 });
 prompt.addEventListener("paste", (e) => {
-  if (e.clipboardData.files.length) return;
+  const plainText = e.clipboardData.getData("text/plain");
+  if (!plainText && e.clipboardData.files.length) return;
   e.preventDefault();
-  const text = readable(e.clipboardData.getData("text/plain")).replace(
-    /\r\n?/g,
-    "\n",
-  );
+  const tags = frameMode ? new Map() : referenceTags(refs);
+  const text = readable(plainText, refs, tags).replace(/\r\n?/g, "\n");
   document.execCommand(
     "insertHTML",
     false,
-    promptMarkup(text).replaceAll("\n", "<br>"),
+    promptMarkup(text, tags).replaceAll("\n", "<br>"),
   );
   chipify();
 });
@@ -4476,9 +4509,18 @@ prompt.addEventListener("keydown", (e) => {
   }
 });
 function removeReference(id) {
-  const tag = asset(id)?.tag;
-  refs = refs.filter((x) => x !== id);
-  prompt.value = prompt.value.replace(tagPattern, (t) => (t === tag ? "" : t));
+  changeReferences(refs.filter((x) => x !== id));
+}
+function changeReferences(next, replacement) {
+  const text = prompt.value;
+  const bindings = bindingsFor(text);
+  refs = next;
+  const tags = referenceTags(refs);
+  prompt.value = text.replace(tagPattern, (tag) => {
+    const id = bindings[tag];
+    if (!id) return tag;
+    return tags.get(replacement?.get(id) || id) || "";
+  });
 }
 function replaceReference(old, id) {
   if (!asset(id) || !refs.includes(old))
@@ -4486,11 +4528,7 @@ function replaceReference(old, id) {
   if (id !== old && refs.includes(id))
     throw Error("这份素材已在使用，请选择另一份");
   if (asset(old)?.kind !== asset(id).kind) throw Error("请选择同类型素材");
-  const text = prompt.value.replace(tagPattern, (t) =>
-    t === asset(old).tag ? asset(id).tag : t,
-  );
-  refs = refs.map((x) => (x === old ? id : x));
-  prompt.value = text;
+  changeReferences(refs.map((x) => x === old ? id : x), new Map([[old, id]]));
   closeDrawer();
   controls();
   reveal($("#inputs"), 4);
@@ -4504,10 +4542,10 @@ function updateReferenceMarkers() {
     tile.classList.toggle("mentioned", used.has(tile.dataset.id));
   strip.classList.toggle("many", !frameMode && refs.length >= 4);
 }
-function mediaHTML(a, large = false) {
+function mediaHTML(a, large = false, label = referenceName(a.tag)) {
   const url = assetUrl(a);
   if (a.kind === "image")
-    return '<img src="' + url + '" alt="' + esc(a.tag) + '">';
+    return '<img draggable="false" src="' + url + '" alt="' + esc(label) + '">';
   if (a.kind === "video")
     return (
       "<video playsinline " +
@@ -4523,8 +4561,164 @@ const peek = document.createElement("div"),
 peek.id = "refPeek";
 peek.setAttribute("popover", "manual");
 lightbox.id = "refLightbox";
+lightbox.setAttribute("aria-labelledby", "refLightboxTitle");
+lightbox.innerHTML = `
+  <div class="refLightboxHeader">
+    <strong id="refLightboxTitle" aria-live="polite"></strong>
+    <button type="button" data-close-preview aria-label="关闭预览" autofocus>${icon("x")}</button>
+  </div>
+  <div class="refLightboxStage"><div class="refLightboxMedia"></div></div>
+  <div class="refLightboxToolbar">
+    <div class="refLightboxNav" role="group" aria-label="切换素材">
+      <button type="button" data-preview-step="-1" aria-label="上一项">${icon("chevron-left")}</button>
+      <span class="refLightboxPosition"></span>
+      <button type="button" data-preview-step="1" aria-label="下一项">${icon("chevron-right")}</button>
+    </div>
+    <div class="refLightboxZoom" role="group" aria-label="缩放预览">
+      <button type="button" data-preview-zoom="-1" aria-label="缩小">−</button>
+      <button type="button" data-preview-zoom="0" aria-label="恢复适应窗口" title="恢复适应窗口"></button>
+      <button type="button" data-preview-zoom="1" aria-label="放大">+</button>
+    </div>
+  </div>`;
 document.body.append(peek, lightbox);
-let fadeOut;
+const previewStage = lightbox.querySelector(".refLightboxStage"),
+  previewMedia = lightbox.querySelector(".refLightboxMedia"),
+  previewNav = lightbox.querySelector(".refLightboxNav"),
+  previewZoom = lightbox.querySelector(".refLightboxZoom"),
+  zoomLevels = [.5, .75, 1, 1.25, 1.5, 2, 3, 4],
+  fitZoom = zoomLevels.indexOf(1);
+let fadeOut, previewFocus, previewItems = [], previewIndex = 0, zoomIndex = fitZoom,
+  previewScale = 1, zoomFrame, wheelZoomed = false, resumePlayer = false,
+  lastZoomWheel = -Infinity, previewDrag;
+
+function previewEntry(anchor) {
+  const { previewAsset, previewLabel, ref, id } = anchor.dataset;
+  const a = asset(previewAsset || ref || id);
+  if (a) return {
+    a,
+    label: previewLabel || anchor.querySelector("span")?.textContent || referenceName(a.tag),
+  };
+}
+function showLightbox(anchor) {
+  const entry = previewEntry(anchor);
+  if (!entry || lightbox.open) return;
+  const selector = anchor.closest("#drawer")
+    ? "#drawer .assetPreview"
+    : viewer.contains(anchor)
+      ? "#details .workRefPreview"
+      : continuationDialog.contains(anchor)
+        ? "#editRefs .tile.filled"
+        : "#inputs .tile.filled";
+  previewItems = all(selector).map(previewEntry).filter(Boolean);
+  previewIndex = previewItems.findIndex(({ a, label }) => a.id === entry.a.id && label === entry.label);
+  if (previewIndex < 0) previewIndex = previewItems.findIndex(({ a }) => a.id === entry.a.id);
+  if (previewIndex < 0) {
+    previewItems = [entry];
+    previewIndex = 0;
+  }
+  hidePeek();
+  previewFocus = anchor;
+  resumePlayer = viewer.open && !player.paused;
+  if (resumePlayer) player.pause();
+  renderPreview();
+  lightbox.showModal();
+  sizePreview();
+  reveal(lightbox, 7);
+}
+function renderPreview() {
+  const { a, label } = previewItems[previewIndex];
+  cancelAnimationFrame(zoomFrame);
+  $("#refLightboxTitle").textContent = label;
+  previewNav.hidden = previewItems.length < 2;
+  previewNav.querySelector(".refLightboxPosition").textContent =
+    (previewIndex + 1) + " / " + previewItems.length;
+  const previous = previewNav.querySelector('[data-preview-step="-1"]');
+  const next = previewNav.querySelector('[data-preview-step="1"]');
+  const focused = document.activeElement;
+  previous.disabled = previewIndex === 0;
+  next.disabled = previewIndex === previewItems.length - 1;
+  if (focused === previous && previous.disabled) next.focus();
+  if (focused === next && next.disabled) previous.focus();
+  previewZoom.hidden = a.kind === "audio";
+  previewStage.classList.toggle("audio", a.kind === "audio");
+  previewStage.classList.remove("pannable");
+  wheelZoomed = false;
+  previewMedia.style.padding = "";
+  previewMedia.innerHTML = mediaHTML(a, true, label);
+  previewStage.scrollTo(0, 0);
+  lastZoomWheel = -Infinity;
+  const media = previewMedia.firstElementChild;
+  media.addEventListener(a.kind === "video" ? "loadedmetadata" : "load", () => sizePreview(), { once: true });
+  zoomIndex = fitZoom;
+  previewScale = 1;
+  updateZoomControls();
+  sizePreview();
+}
+function previewPoint(clientX, clientY) {
+  const box = previewMedia.firstElementChild?.getBoundingClientRect();
+  if (!box?.width || !box.height) return;
+  return { clientX, clientY, x: (clientX - box.left) / box.width, y: (clientY - box.top) / box.height };
+}
+function sizePreview(point) {
+  const media = previewMedia.firstElementChild;
+  const w = media?.naturalWidth || media?.videoWidth;
+  const h = media?.naturalHeight || media?.videoHeight;
+  const { left, top, width, height } = previewStage.getBoundingClientRect();
+  if (!w || !h || !width || !height) return;
+  point ??= previewPoint(left + width / 2, top + height / 2);
+  // Keep room to pan even when the scaled image still fits on one axis.
+  previewMedia.style.padding = wheelZoomed ? `${height / 2}px ${width / 2}px` : "";
+  const scale = Math.min(1, width / w, height / h) * previewScale;
+  media.style.width = Math.max(1, Math.floor(w * scale)) + "px";
+  media.style.height = Math.max(1, Math.floor(h * scale)) + "px";
+  if (point) {
+    const box = media.getBoundingClientRect();
+    previewStage.scrollLeft += box.left + point.x * box.width - point.clientX;
+    previewStage.scrollTop += box.top + point.y * box.height - point.clientY;
+  }
+  previewStage.classList.toggle("pannable", media.matches("img") &&
+    (previewStage.scrollWidth > previewStage.clientWidth || previewStage.scrollHeight > previewStage.clientHeight));
+}
+function updateZoomControls() {
+  previewZoom.querySelector('[data-preview-zoom="-1"]').disabled = zoomIndex === 0;
+  previewZoom.querySelector('[data-preview-zoom="1"]').disabled = zoomIndex === zoomLevels.length - 1;
+  previewZoom.querySelector('[data-preview-zoom="0"]').textContent = zoomLevels[zoomIndex] * 100 + "%";
+}
+function zoomPreview(step, pointer) {
+  if (previewZoom.hidden) return;
+  if (!pointer) lastZoomWheel = -Infinity;
+  const target = step ? Math.max(0, Math.min(zoomIndex + step, zoomLevels.length - 1)) : fitZoom;
+  if (step && target === zoomIndex) return;
+  const box = previewStage.getBoundingClientRect();
+  const point = pointer
+    ? previewPoint(pointer.clientX, pointer.clientY)
+    : previewPoint(box.left + box.width / 2, box.top + box.height / 2);
+  wheelZoomed = Boolean(pointer || (step && wheelZoomed));
+  zoomIndex = target;
+  updateZoomControls();
+  cancelAnimationFrame(zoomFrame);
+  const from = previewScale;
+  const to = zoomLevels[zoomIndex];
+  if (from === to || reducedMotion()) {
+    previewScale = to;
+    sizePreview(point);
+    return;
+  }
+  const start = performance.now();
+  function animateZoom(now) {
+    const progress = Math.min(1, Math.max(0, now - start) / 180);
+    previewScale = to + (from - to) * (1 - progress) ** 3;
+    sizePreview(point);
+    if (progress < 1) zoomFrame = requestAnimationFrame(animateZoom);
+  }
+  zoomFrame = requestAnimationFrame(animateZoom);
+}
+function movePreview(step) {
+  const next = previewIndex + step;
+  if (!previewItems[next]) return;
+  previewIndex = next;
+  renderPreview();
+}
 function keepPeek() {
   clearTimeout(closeTimer);
   fadeOut?.cancel();
@@ -4564,20 +4758,22 @@ function placePeek() {
 function showPeek(anchor) {
   const id = anchor.dataset.ref || anchor.dataset.id,
     a = asset(id);
-  if (!a) return;
+  if (!a || lightbox.open) return;
   clearTimeout(openTimer);
   keepPeek();
   if (previewAnchor === anchor && peek.matches(":popover-open")) return;
   previewAnchor = anchor;
   const history = viewer.contains(anchor);
   const editing=continuationDialog.contains(anchor);
+  const label =
+    anchor.querySelector("span")?.textContent || referenceName(a.tag);
   const parent = editing ? continuationDialog : history ? viewer : document.body;
   if (peek.parentNode !== parent) parent.append(peek);
   peek.innerHTML =
     '<div class="peekMedia">' +
-    mediaHTML(a) +
+    mediaHTML(a, false, label) +
     '</div><div class="peekLabel">' +
-    esc(a.tag) +
+    esc(label) +
     " · " +
     esc(a.name) +
     '</div><div class="peekActions"><button data-peek="view">' +
@@ -4599,7 +4795,7 @@ const anchorSelector =
   "#inputs .tile.filled,#editRefs .tile.filled,#continuationPrompt .refChip[data-ref],#prompt .refChip,#details .refChip";
 document.addEventListener("focusin", (e) => {
   const a = e.target.closest(anchorSelector);
-  if (a && a.matches(":focus-visible")) showPeek(a);
+  if (a && a !== previewFocus && a.matches(":focus-visible")) showPeek(a);
 });
 document.addEventListener("pointerover", (e) => {
   if (e.pointerType === "touch") return;
@@ -4620,6 +4816,8 @@ document.addEventListener("pointerout", (e) => {
 document.addEventListener(
   "click",
   (e) => {
+    const preview = e.target.closest("[data-preview-asset]");
+    if (preview) return showLightbox(preview);
     const a = e.target.closest(anchorSelector);
     if (a) {
       e.preventDefault();
@@ -4644,21 +4842,13 @@ document.addEventListener("keydown", (e) => {
 peek.onclick = (e) => {
   const op = e.target.closest("[data-peek]")?.dataset.peek;
   if (!op || !previewAnchor) return;
-  const id = previewAnchor.dataset.ref || previewAnchor.dataset.id,
+  const anchor = previewAnchor,
+    id = anchor.dataset.ref || anchor.dataset.id,
     a = asset(id),
-    side = previewAnchor.dataset.do;
+    side = anchor.dataset.do;
+  if (a && op === "view") return showLightbox(anchor);
   hidePeek();
   if (!a) return;
-  if (op === "view") {
-    lightbox.innerHTML =
-      '<button aria-label="关闭预览">' +
-      icon("x") +
-      "</button>" +
-      mediaHTML(a, true);
-    lightbox.showModal();
-    reveal(lightbox, 7);
-    return;
-  }
   if(continuationDialog.open){
     if(op==="insert") return insertEditTag(id);
     if(op==="replace"){replacing=id;openDrawer("assets");return}
@@ -4680,10 +4870,58 @@ peek.onclick = (e) => {
   controls();
 };
 lightbox.onclick = (e) => {
-  if (e.target === lightbox || e.target.closest("button")) lightbox.close();
+  if (e.target === lightbox || e.target.closest("[data-close-preview]")) {
+    lightbox.close();
+    return;
+  }
+  const button = e.target.closest("button");
+  if (button?.dataset.previewStep) movePreview(Number(button.dataset.previewStep));
+  if (button?.dataset.previewZoom) zoomPreview(Number(button.dataset.previewZoom));
 };
-lightbox.onclose = () => lightbox.replaceChildren();
+lightbox.onkeydown = (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches("video,audio")) return;
+  const steps = { ArrowLeft: -1, ArrowRight: 1 };
+  const zoom = { "+": 1, "=": 1, "-": -1, "0": 0 };
+  if (e.key in steps) {
+    e.preventDefault();
+    movePreview(steps[e.key]);
+  } else if (e.key in zoom && !previewZoom.hidden) {
+    e.preventDefault();
+    zoomPreview(zoom[e.key]);
+  }
+};
+previewStage.addEventListener("wheel", (e) => {
+  if (!previewMedia.querySelector("img") || !e.deltaY || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  if (e.timeStamp - lastZoomWheel < 100) return;
+  lastZoomWheel = e.timeStamp;
+  zoomPreview(e.deltaY < 0 ? 1 : -1, e);
+}, { passive: false });
+previewStage.onpointerdown = (e) => {
+  if (e.pointerType !== "mouse" || e.button || !e.target.matches("img") ||
+      !previewStage.classList.contains("pannable")) return;
+  previewDrag = { x: e.clientX + previewStage.scrollLeft, y: e.clientY + previewStage.scrollTop };
+  previewStage.setPointerCapture(e.pointerId);
+  previewStage.classList.add("panning");
+};
+previewStage.onpointermove = (e) => {
+  if (previewDrag) previewStage.scrollTo(previewDrag.x - e.clientX, previewDrag.y - e.clientY);
+};
+previewStage.onlostpointercapture = () => {
+  previewDrag = null;
+  previewStage.classList.remove("panning");
+};
+lightbox.onclose = () => {
+  if (lightbox.open) return;
+  cancelAnimationFrame(zoomFrame);
+  previewMedia.replaceChildren();
+  previewItems = [];
+  if (resumePlayer && viewer.open) player.play().catch(() => {});
+  previewFocus?.focus({ preventScroll: true });
+  previewFocus = null;
+};
 window.addEventListener("resize", hidePeek);
+window.addEventListener("resize", () => sizePreview());
 $("#inputs").addEventListener("scroll", hidePeek);
 prompt.addEventListener("scroll", hidePeek);
 
