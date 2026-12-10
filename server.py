@@ -477,6 +477,8 @@ class Queue:
         t = Task(mode, params, scheduled_at)
         if studio_bridge is not None and studio_bridge.external_id.get():
             t.id = studio_bridge.external_id.get()
+            if tr.studio_reserve.get() is not None:
+                t.params["studio_reserve_mb"] = tr.studio_reserve.get()
         t.submission = public_estimate(predictor.estimate(params))
         with self._lock:
             required = [*params.get("refs", []), params.get("first_frame"), params.get("last_frame")]
@@ -667,7 +669,11 @@ class Queue:
 
         try:
             t.forecast = predictor.estimate(t.params)
-            res = self._dispatch(t, on_line)
+            budget_token = tr.studio_reserve.set(t.params.get("studio_reserve_mb"))
+            try:
+                res = self._dispatch(t, on_line)
+            finally:
+                tr.studio_reserve.reset(budget_token)
             t.finished = time.time()
             out = res.out_path
             if res.ok and out and Path(out).exists():

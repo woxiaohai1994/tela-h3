@@ -1,0 +1,37 @@
+name: 报告问题
+description: 反馈安装、下载、启动或使用 Tela H3 时遇到的问题。
+labels: [bug]
+body:
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统
+      placeholder: 例如 Windows 11 或 Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: 显卡与独立显存
+      placeholder: 例如 NVIDIA RTX 4060 Ti，16 GB
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 在哪一步出问题
+      description: 写下操作步骤或命令，以及你预期看到的结果。
+    validations:
+      required: true
+  - type: textarea
+    id: error
+    attributes:
+      label: 实际结果与关键报错
+      description: 贴出关键报错。如果没有报错，请描述看到的现象。
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: 版本、驱动与补充日志
+      description: 如果方便，附上 Tela H3 的版本或提交号、NVIDIA 驱动版本，以及相关日志。提交前请移除令牌、私人路径和未公开素材。

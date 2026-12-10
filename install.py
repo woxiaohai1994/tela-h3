@@ -19,9 +19,9 @@ ROOT = hw.ROOT
 WIN = os.name == "nt"
 PY = ROOT / (".venv/Scripts/python.exe" if WIN else ".venv/bin/python")
 GH = "https://github.com/"
-ENGINE = "sfumato-ai/tela/releases/download/v0.4.7/"
+ENGINE = "sfumato-ai/tela/releases/download/" + ("v0.4.27/" if WIN else "v0.4.7/")
 ARCHIVES = [
-    (ENGINE+"tela-windows-x86_64.zip",611046645,"7989ede2e0ca22be987e940b075c1f28de559091567dbba9114589cba02eeb07"),
+    (ENGINE+"tela-windows-x86_64.zip",621007484,"30db0617415a72ca24badf385e75a02542b60c5ac723c42e5715e8b2650283aa"),
     ("GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip",119467219,"b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"),
 ] if WIN else [(ENGINE+"tela-linux-x86_64.tar.gz",596474275,"10ff6646cd472b63e59d837997a13726c9a10ef3c4938b52c673610c406c14ff")]
 PIP = {"pypi":"https://pypi.org/simple","tuna":"https://pypi.tuna.tsinghua.edu.cn/simple",

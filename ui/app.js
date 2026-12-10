@@ -116,6 +116,7 @@ let presets,
   frameMode = false,
   slot = "",
   pop = "",
+  popupAnchor = null,
   drawer = "",
   favorites = new Set(storage("stars", [])),
   onlyStars = false,
@@ -883,14 +884,16 @@ function advanced(){
 
  <div class="wrap">${btn("clear", "清空提示词", "", "link")}</div></details>`;
 }
-function popup(name = "", keep = false) {
+function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
   if (name) $("#toast").hidden = true;
   const box = $("#popup"),
     was = keep && $("#advanced")?.open,
     top = keep ? box.scrollTop : 0;
   const previous = pop;
+  popupAnchor?.setAttribute("aria-expanded", "false");
   pop = name;
-  $("#quality").setAttribute("aria-expanded", String(name === "quality"));
+  popupAnchor = name ? anchor : null;
+  popupAnchor?.setAttribute("aria-expanded", "true");
   const animate = !matchMedia("(prefers-reduced-motion: reduce)").matches;
   const folded = { opacity: 0, transform: "translateY(12px) scale(.985)" };
   const open = { opacity: 1, transform: "translateY(0) scale(1)" };
@@ -942,28 +945,29 @@ function popup(name = "", keep = false) {
   if (was && $("#advanced")) $("#advanced").open = true;
   box.classList.toggle("shortPanel", name === "duration" || name === "quality");
   box.classList.toggle("qualityPanel", name === "quality");
+  box.classList.toggle("aboveControl", Boolean(popupAnchor));
   syncQualityChoices();
-  if (!keep || previous !== name) positionShortPanel();
+  positionComposerMenus();
   box.querySelectorAll("input[type=range]").forEach(paintRange);
   box.scrollTop = top;
 }
 
-function positionShortPanel() {
-  const name = pop, box = $("#popup");
-  if (name === "duration" || name === "quality") {
-    const r = $("#" + name).getBoundingClientRect(),
-      d = $("#dock").getBoundingClientRect();
-    box.style.left =
-      Math.max(
-        0,
-        Math.min(
-          d.width - box.offsetWidth,
-          r.left - d.left + r.width / 2 - box.offsetWidth / 2,
-        ),
-      ) + "px";
-  } else box.style.left = "";
+function placeAboveControl(surface, anchor, bounds = { left: 0, bottom: innerHeight }) {
+  const { left, top, width } = anchor.getBoundingClientRect();
+  const panelWidth = surface.offsetWidth;
+  const centered = left + (width - panelWidth) / 2;
+  const x = Math.max(8, Math.min(innerWidth - panelWidth - 8, centered));
+  surface.style.setProperty("--control-left", x - bounds.left + "px");
+  surface.style.setProperty("--control-bottom", bounds.bottom - top + 8 + "px");
+  surface.style.setProperty("--control-height", top - 16 + "px");
 }
-window.addEventListener("resize", positionShortPanel);
+
+function positionComposerMenus() {
+  if (popupAnchor) placeAboveControl($("#popup"), popupAnchor, $("#dock").getBoundingClientRect());
+  if (planner.open && plannerAnchor) placeAboveControl(planner, plannerAnchor);
+}
+window.addEventListener("resize", positionComposerMenus);
+new ResizeObserver(positionComposerMenus).observe($("#dock"));
 function setSize(w, h) {
   cfg.aspect = nearest(w / h) || "智能";
   const i =
@@ -1143,6 +1147,24 @@ function closeDrawer() {
   drawer = "";
   slot = "";
 }
+let lanShare;
+
+function lanShareContents() {
+  if (!lanShare) return '<p class="muted" role="status">正在读取局域网地址…</p>';
+  if (lanShare.error) return '<p class="muted" role="status">暂时无法读取局域网地址。</p>';
+  const state = lanShare.enabled ? '局域网共享已启用。' : '局域网共享未启用。使用 start.bat lan-share 启动后可添加到主站。';
+  const addresses = lanShare.addresses.map(address => `<div class="lanAddress">
+    <input type="text" readonly aria-label="H3 局域网地址" value="${esc(address)}">
+    <button type="button" data-do="copyLanAddress">复制</button></div>`).join('');
+  return `<p class="muted" role="status">${state}</p>${addresses || '<p class="muted">未检测到局域网 IPv4 地址。</p>'}`;
+}
+
+async function readLanShare() {
+  lanShare = await api('lan-share').catch(() => ({error:true}));
+  const panel = $('#lanShare');
+  if (panel) panel.innerHTML = lanShareContents();
+}
+
 function openDrawer(k) {
   stopHover();
   popup();
@@ -1150,6 +1172,7 @@ function openDrawer(k) {
   if(editingAssets()) $("#drawer").append($("#files"));
   drawDrawer();
   $("#drawer").showModal();
+  if (k === 'prefs') void readLanShare();
 }
 function drawDrawer() {
   const editing = editingAssets();
@@ -1183,7 +1206,8 @@ function drawDrawer() {
         })
         .join("");
   if (drawer === "prefs")
-    html = `<label class="field">悬停静音预览<input id="hoverPref" type="checkbox" ${prefs.hover ? "checked" : ""}></label><label class="field">播放器循环播放<input id="loopPref" type="checkbox" ${prefs.loop ? "checked" : ""}></label><p class="muted">悬停预览只播放一次。播放器中按空格暂停，左右逐帧，上下切换作品，F 全屏，M 静音，L 切换循环。</p>`;
+    html = `<label class="field">悬停静音预览<input id="hoverPref" type="checkbox" ${prefs.hover ? "checked" : ""}></label><label class="field">播放器循环播放<input id="loopPref" type="checkbox" ${prefs.loop ? "checked" : ""}></label><p class="muted">悬停预览只播放一次。播放器中按空格暂停，左右逐帧，上下切换作品，F 全屏，M 静音，L 切换循环。</p>
+      <section aria-label="局域网接入"><h3>局域网接入</h3><div id="lanShare">${lanShareContents()}</div></section>`;
   if (drawer === "queue")
     html =
       btn("pause", paused ? "继续队列" : "暂停后续任务") +
@@ -2493,8 +2517,15 @@ async function capture() {
   $("#capture").showModal();
 }
 $("#capture").onclose = () => URL.revokeObjectURL($("#still").src);
-async function copy(s) {
-  await navigator.clipboard.writeText(String(s));
+async function copy(s, field) {
+  try {
+    await navigator.clipboard.writeText(String(s));
+  } catch (error) {
+    if (!field) throw error;
+    field.focus();
+    field.select();
+    if (!document.execCommand('copy')) return toast('地址已选中，按 Ctrl+C 复制');
+  }
   toast("已复制");
 }
 async function action(a, el) {
@@ -2585,6 +2616,10 @@ async function action(a, el) {
     case "prefs":
       openDrawer(a);
       break;
+    case "copyLanAddress": {
+      const field = el.parentElement.querySelector('input');
+      return copy(field.value,field);
+    }
     case "closeDrawer":
       closeDrawer();
       break;
@@ -2664,7 +2699,7 @@ async function action(a, el) {
     case "settings":
     case "duration":
     case "quality":
-      popup(pop === a ? "" : a);
+      popup(pop === a && popupAnchor === el ? "" : a, false, el);
       break;
     case "auto":
     case "framesMode":
@@ -2720,7 +2755,7 @@ async function action(a, el) {
       taskPage = shownTaskPage + (a === "nextTaskPage" ? 1 : -1);
       return refresh();
     case "plan":
-      return openPlanner();
+      return openPlanner(null, el);
     case "reschedule":
       return openPlanner(t);
     case "viewTask": {
@@ -3114,21 +3149,11 @@ function foldComposer() {
   openComposer.setAttribute("aria-expanded", "false");
   dock.classList.add("folded");
 }
-// Keep wheel scrolling over the floating bar connected to the gallery.
-// Long prompts, open settings and horizontal reference strips scroll locally.
+// Let the editor and settings handle their own scroll, including at their edges.
 $("#dock").addEventListener(
   "wheel",
   (e) => {
-    if (e.ctrlKey || e.target.closest("#popup") || !e.deltaY) return;
-    const field = e.target.closest("#prompt");
-    if (
-      field &&
-      field.scrollHeight > field.clientHeight &&
-      (e.deltaY < 0
-        ? field.scrollTop > 0
-        : field.scrollTop + field.clientHeight < field.scrollHeight - 1)
-    )
-      return;
+    if (e.ctrlKey || e.target.closest("#prompt,#popup") || !e.deltaY) return;
     const strip = e.target.closest("#inputs");
     const delta =
       e.deltaY * (e.deltaMode === 1 ? 18 : e.deltaMode === 2 ? innerHeight : 1);
@@ -3467,7 +3492,7 @@ function positionList() {
   const r = listAnchor.getBoundingClientRect(),
     below = innerHeight - r.bottom - 12,
     above = r.top - 12;
-  const up = below < Math.min(310, listMenu.scrollHeight + 10) && above > below;
+  const up = listAnchor.id === "mode" || (below < Math.min(310, listMenu.scrollHeight + 10) && above > below);
   const w = Math.min(
     innerWidth - 24,
     Math.max(listAnchor.id === "mode" ? 202 : 156, r.width),
@@ -3664,7 +3689,7 @@ function reveal(el, dy = 6) {
   );
 }
 const planner = $("#planner");
-let draftPlan = null;
+let draftPlan = null, plannerAnchor = null;
 const planLabel = () =>
   schedule === "now"
     ? "马上"
@@ -3694,7 +3719,7 @@ function defaultStart() {
     new Date(Math.ceil((Date.now() + 3600000) / 1800000) * 1800000),
   );
 }
-function openPlanner(task = null) {
+function openPlanner(task = null, anchor = null) {
   popup();
   closeList();
   $("#toast").hidden = true;
@@ -3717,8 +3742,11 @@ function openPlanner(task = null) {
     minutes: task?.params.idle_minutes || idleMinutes,
     release: task?.scheduled_at ? !!task.params.release_vram : releaseVram,
   };
+  plannerAnchor = anchor;
+  planner.classList.toggle("aboveControl", Boolean(anchor));
   planner.showModal();
   renderPlan();
+  positionComposerMenus();
 }
 function calendar() {
   const { month, value } = draftPlan,
@@ -4616,8 +4644,8 @@ function showLightbox(anchor) {
     previewItems = [entry];
     previewIndex = 0;
   }
-  hidePeek();
   previewFocus = anchor;
+  hidePeek();
   resumePlayer = viewer.open && !player.paused;
   if (resumePlayer) player.pause();
   renderPreview();
@@ -4816,23 +4844,21 @@ document.addEventListener("pointerout", (e) => {
 document.addEventListener(
   "click",
   (e) => {
-    const preview = e.target.closest("[data-preview-asset]");
-    if (preview) return showLightbox(preview);
-    const a = e.target.closest(anchorSelector);
-    if (a) {
+    const preview = e.target.closest('[data-preview-asset],[data-peek="view"]');
+    const anchor = preview && peek.contains(preview) ? previewAnchor : preview || e.target.closest(anchorSelector);
+    if (anchor) {
       e.preventDefault();
       e.stopPropagation();
-      showPeek(a);
+      showLightbox(anchor);
     } else if (!peek.contains(e.target)) hidePeek();
   },
   true,
 );
 document.addEventListener("keydown", (e) => {
   const a = e.target.closest(anchorSelector);
-  if (a && ["Enter", " "].includes(e.key)) {
+  if (a && !a.matches("button") && ["Enter", " "].includes(e.key)) {
     e.preventDefault();
-    showPeek(a);
-    peek.querySelector("button")?.focus();
+    a.click();
   }
   if (e.key === "Escape" && previewAnchor) {
     e.preventDefault();
@@ -4846,7 +4872,6 @@ peek.onclick = (e) => {
     id = anchor.dataset.ref || anchor.dataset.id,
     a = asset(id),
     side = anchor.dataset.do;
-  if (a && op === "view") return showLightbox(anchor);
   hidePeek();
   if (!a) return;
   if(continuationDialog.open){

@@ -51,6 +51,24 @@ class SharedQueue(unittest.TestCase):
         s.submit(s.SubmitReq(mode="t2v",prompt="local"))
         s.queue.get(s.queue._queue[0]).submission=None
         self.assertIsNone(bridge.summary(s.queue)["wait"])
+
+    def test_workbench_shows_the_shared_address_and_actual_port(self):
+        endpoint=next(r.endpoint for r in self.server.app.routes if r.path=="/api/lan-share")
+        request=SimpleNamespace(scope={"server":("0.0.0.0",8090)})
+        with patch("shared_worker.lan_addresses",return_value=["192.168.1.23"]),patch.object(bridge,"lan_share",True):
+            self.assertEqual(endpoint(request),{"enabled":True,"addresses":["http://192.168.1.23:8090"]})
+        with patch("shared_worker.lan_addresses",return_value=[]),patch.object(bridge,"lan_share",False):
+            self.assertEqual(endpoint(request),{"enabled":False,"addresses":[]})
+
+    def test_windows_lan_listing_uses_only_active_physical_adapters(self):
+        import shared_worker
+
+        output = SimpleNamespace(stdout="192.168.1.23\r\n192.168.1.23\r\n169.254.0.2\r\n")
+        with patch.object(shared_worker.sys,"platform","win32"),patch("shared_worker.subprocess.run",return_value=output) as lookup:
+            self.assertEqual(shared_worker.lan_addresses(),["192.168.1.23"])
+        command = lookup.call_args.args[0][-1]
+        self.assertIn("Get-NetAdapter -Physical",command)
+        self.assertIn("$_.InterfaceIndex -in $adapters.ifIndex",command)
 import json,threading,urllib.request,urllib.error,time,unittest
 import uvicorn
 import test_continuation_controls as fixtures

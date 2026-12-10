@@ -114,9 +114,17 @@ async function run(browser) {
   assert.equal(await page.locator("#prompt .refChip").getAttribute("data-ref"), selected[1]);
   await replaceText(page, "呈现 @图1、@视频1 和 @音频1");
 
-  await page.locator("#inputs .filled").first().hover();
+  const firstReference = page.locator("#inputs .filled").first();
+  const referencePreview = page.locator("#refLightbox[open] img");
+  await firstReference.click();
+  await referencePreview.waitFor();
+  const directPreviewSrc = await referencePreview.getAttribute("src");
+  await page.keyboard.press("Escape");
+  await referencePreview.waitFor({ state: "hidden" });
+  await page.mouse.move(0, 0);
+  await firstReference.hover();
   await page.locator("[data-peek=view]").click();
-  await page.locator("#refLightbox img").waitFor();
+  assert.equal(await referencePreview.getAttribute("src"), directPreviewSrc);
   await page.keyboard.press("ArrowRight");
   await page.locator("#refLightbox video").waitFor();
   await page.keyboard.press("Escape");

@@ -9,8 +9,11 @@ from pydantic import ValidationError
 external_id = ContextVar("studio_task", default=None)
 lock = threading.Lock()
 keyfile = Path.home()/".tela-studio-key"
+lan_share = os.getenv("TELA_STUDIO_LAN_SHARE") == "1"
 
 def authorize(x_local_video_key: str = Header("")):
+    if lan_share:
+        return
     key = os.getenv("MINIMAX_H3_LOCAL_KEY")
     if not key and keyfile.is_file():
         key = keyfile.read_text().strip()
@@ -48,6 +51,7 @@ def summary(q, *, internal=False):
                        progress=round(t.pct*100) if active else None)
             if internal and len(t.id)==64:
                 row["task"]=t.id
+                row.update(step=t.step,steps=t.steps)
             rows.append(row)
             if not delayed:
                 total = None if total is None or seconds is None else total+max(0,round(seconds))
@@ -61,9 +65,16 @@ def install(s):
     @s.app.get("/api/shared-queue")
     def shared():
         return summary(q)
+
+    @s.app.get("/api/lan-share")
+    def share_status(request: Request):
+        from shared_worker import lan_addresses
+        port = (request.scope.get("server") or (None,8080))[1]
+        return dict(enabled=lan_share,addresses=[f"http://{address}:{port}" for address in lan_addresses()])
+
     @api.get("/queue")
     def queue_info():
-        return summary(q, internal=True)
+        return dict(summary(q, internal=True), adaptive_vram=True)
 
     @api.post("/estimate")
     def estimate(body:dict):
@@ -77,7 +88,7 @@ def install(s):
     @api.get("/capabilities")
     def capabilities():
         hw = s.hw.installed(s.tr.MODELS_DIR,s.tr.GPU)
-        return dict(version=1,ready=not hw["missing"] and any(hw["models"].values()),
+        return dict(version=1,lan_share=lan_share,ready=not hw["missing"] and any(hw["models"].values()),
                     models=hw["models"],adapters=hw["adapters"],sizes=s.tr.SIZE_PRESETS,
                     frames=s.tr.VALID_FRAMES,edit_frames=s.continuation.RENDER_STOPS,
                     timeline_frames=True,edge_range=True,whole_edit=True,ref2va_turbo=bool(s.hw.reference_turbo(hw)),
@@ -176,6 +187,8 @@ def install(s):
         with lock:
             if q.detail(tid):
                 return status(tid)
+            reserve = max(512, min(65536, int(body.pop("studio_reserve_mb", 3072))))
+            budget_token=s.tr.studio_reserve.set(reserve)
             token=external_id.set(tid)
             try:
                 if request.url.path.startswith("/integration/v1/edit/"):
@@ -186,6 +199,7 @@ def install(s):
                 raise HTTPException(400,"请检查视频参数和参考范围") from exc
             finally:
                 external_id.reset(token)
+                s.tr.studio_reserve.reset(budget_token)
             return status(tid)
     s.app.state.studio_api = api
     s.app.include_router(api)

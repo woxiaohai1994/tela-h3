@@ -2596,6 +2596,20 @@ dialog::backdrop {
 }
 
 #popup.qualityPanel .bar { border-bottom: 0; }
+#popup.aboveControl,
+#planner.aboveControl {
+  inset: auto auto var(--control-bottom) var(--control-left);
+  margin: 0;
+  max-height: var(--control-height);
+  transform-origin: bottom center;
+}
+#popup.aboveControl {
+  position: absolute;
+  z-index: 2;
+}
+#planner.aboveControl {
+  position: fixed;
+}
 #popup.qualityPanel .bar .qModel span { display: none; }
 #popup.qualityPanel .bar .qModel strong {
   color: var(--muted);
@@ -2694,3 +2708,11 @@ dialog::backdrop {
 #compareStage:is([data-view=pair],[data-view=wipe])::after {content:"原片";position:absolute;top:12px;left:12px;color:white;background:#111c;padding:4px 10px;border-radius:6px;pointer-events:none}
 #compareStage:is([data-view=pair],[data-view=wipe]) .resultLabel {display:block;position:absolute;right:12px;top:12px;background:#111c;padding:4px 10px;border-radius:6px;pointer-events:none}
 .resultLabel {display:none}
+.lanAddress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  margin-block: 8px;
+}
+.lanAddress input { min-width: 0; }

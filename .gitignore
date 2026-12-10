@@ -4,6 +4,7 @@
 !/.gitattributes
 !/README.md
 !/INSTALL.md
+!/CONTRIBUTING.md
 !/CHANGELOG.md
 !/requirements.txt
 !/models.lock.json
@@ -56,6 +57,7 @@
 !/docs/
 /docs/*
 !/docs/video-port/
+/docs/video-port/page@*.webm
 !/ui/edit-drafts.js
 
 !/studio_bridge.py

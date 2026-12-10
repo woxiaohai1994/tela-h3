@@ -173,9 +173,32 @@ class TelaError(Exception):
 
 # ---------------------------------------------------------------- 核心执行
 
+from contextvars import ContextVar
+studio_reserve = ContextVar("studio_reserve", default=None)
+
+
+def studio_budget(free_mb, reserve_mb, configured):
+    import re
+    limit = max(6144, free_mb - max(512, int(reserve_mb)))
+    if configured.lower() != "auto":
+        match = re.fullmatch(r"([0-9]+)([mg])i?b", configured.lower())
+        if not match:
+            raise TelaError("无法识别本机显存上限")
+        limit = min(limit, int(match[1]) * (1024 if match[2] == "g" else 1))
+    # The reserve is a preference. Let the engine try its low-memory path.
+    return str(limit) + "mb"
+
+
 def _base_env() -> dict:
     env = os.environ.copy()
     env.setdefault("TELA_VRAM_BUDGET",hw.budget(GPU["mb"]))
+    if studio_reserve.get() is not None:
+        import scheduling
+        gpu = scheduling.read_gpu()
+        if not gpu:
+            raise TelaError("启动前无法读取显存")
+        env["TELA_VRAM_BUDGET"] = studio_budget(
+            gpu["free_mb"], studio_reserve.get(), env["TELA_VRAM_BUDGET"])
     env["TELA_MODELS"] = str(MODELS_DIR)
     env["TELA_OUTPUT_DIR"] = str(OUTPUT_DIR)
     env["TELA_OVERWRITE"] = "1"

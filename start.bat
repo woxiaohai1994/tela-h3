@@ -15,7 +15,9 @@ if not exist bin\bin\tela.exe (
 )
 if exist shared_worker.py (
   set "LAN="
-  if /i "%~1"=="lan" (
+  if /i "%~1"=="lan-share" (
+    "%PY%" -X utf8 shared_worker.py --open --lan-share
+  ) else if /i "%~1"=="lan" (
     "%PY%" -X utf8 shared_worker.py --open --lan
   ) else (
     "%PY%" -X utf8 shared_worker.py --open

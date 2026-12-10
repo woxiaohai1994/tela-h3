@@ -1,4 +1,4 @@
-# 安装、下载和显卡选型
+# Tela H3 安装指南：MiniMax H3 本地部署与 NVIDIA 显卡选型
 
 [返回使用教程](README.md) · [第三方授权](NOTICE.md)
 
@@ -124,6 +124,8 @@ python install.py --offline --cache D:\tela-cache --models int4 --modes fl2va --
 - **显存不足**。默认按容量选择 Tela 的 6、8、12、16 GB 档，较大显卡使用 auto。可在启动前用 `$env:TELA_VRAM_BUDGET="8gb"` 手动覆盖。先降清晰度、缩短时长、减少参考、关闭其他占显存的程序。预算不保证绝对峰值。
 - **闲时或定时一直等待**。检查任务抽屉、键鼠活动、显卡负载和模型服务。自动清理仅访问本机 ComfyUI 8188/8000、Ollama 11434、LM Studio 1234。可用 `TELA_COMFYUI_PORTS`、`TELA_OLLAMA_PORTS`、`TELA_LM_STUDIO_PORTS` 指定逗号分隔的端口。可选的只读扩展 `tela_comfy_inventory.py` 放入 ComfyUI 的 `custom_nodes/tela_local_inventory/__init__.py` 后重启，可查看模型类型和估算权重大小。
 - **检查环境**。Windows 运行 `.\bin\bin\tela.exe doctor --models .\models`。首次加载和文件缓存会影响耗时。当前每条视频单独启动渲染进程。
+
+安装、下载或启动仍然失败？[提交 Issue](https://github.com/woxiaohai1994/tela-h3/issues/new/choose)，附上系统、显卡和显存、失败步骤以及关键报错。发现指南和实际操作有出入，也欢迎按[贡献指南](CONTRIBUTING.md)提交文档修正。
 
 ## 调研依据
 
