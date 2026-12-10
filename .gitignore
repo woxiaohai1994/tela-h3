@@ -35,8 +35,12 @@
 !/ui/app.js
 !/ui/index.html
 !/ui/style.css
+!/ui/structure.css
 !/ui/icons.svg
 !/ui/lucide-license.txt
+!/ui/prompt-format.js
+!/ui/reference-rules.js
+!/ui/structure-panel.js
 !/.github/
 **/__pycache__/
 **/.env

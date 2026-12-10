@@ -7,7 +7,8 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <title>Tela H3 · 视频工作台</title>
-    <link rel="stylesheet" href="/ui/style.css?v=info9" />
+    <link rel="stylesheet" href="/ui/style.css?v=struct4" />
+    <link rel="stylesheet" href="/ui/structure.css?v=struct4" />
     <link rel="stylesheet" href="/ui/port/canvas-video-edit.css"/>
     <link rel="stylesheet" href="/ui/port/image-annotation-tools.css"/>
     <link rel="stylesheet" href="/ui/port/image-editor-panel.css"/>
@@ -124,6 +125,12 @@
             data-do="params"
             title="生成参数：分辨率、时长、推理质量、声音"
           ></button
+          ><button
+            id="structBtn"
+            data-do="structure"
+            title="提示词结构 · 按模型映射格式"
+            aria-label="提示词结构"
+          ><i data-i="layers"></i></button
           ><button
             id="aiExpandBtn"
             data-do="aiOpen"
@@ -333,7 +340,11 @@
     <dialog id="ask"></dialog>
     <div id="toast" role="status" hidden></div>
     <script src="/ui/edit-drafts.js"></script>
-    <script type="module" src="/ui/app.js?v=info9"></script>
+    <script src="/ui/port/video-prompt-structure.js"></script>
+    <script src="/ui/prompt-format.js"></script>
+    <script src="/ui/reference-rules.js"></script>
+    <script src="/ui/structure-panel.js"></script>
+    <script type="module" src="/ui/app.js?v=struct4"></script>
   <script defer src="/ui/h3-queue.js"></script>
 </body>
 </html>

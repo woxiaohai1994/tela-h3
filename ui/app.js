@@ -496,6 +496,31 @@ function resizePrompt() {
   toggle.title = expanded ? "收起提示词" : "展开提示词";
   toggle.innerHTML = icon(expanded ? "minimize-2" : "maximize-2");
 }
+// 提示词结构面板：六段卡片按当前模型映射成 H3 / 即梦 / 通用格式。
+// 结构解析与映射核心来自主站 video-prompt-structure.js 与 prompt-image-reference-document.js。
+const structurePanel = (window.PromptStructurePanel?.create
+  ? PromptStructurePanel.create
+  : () => ({ open() {}, close() {}, refresh() {}, isOpen: false }))({
+  getDraft: () => prompt.value,
+  setDraft: (text) => {
+    prompt.value = text;
+    resizePrompt();
+  },
+  getRefs: () =>
+    frameMode
+      ? []
+      : refs
+          .map((id) => {
+            const a = asset(id);
+            return a ? { id, kind: a.kind, name: a.name, tag: a.tag } : null;
+          })
+          .filter(Boolean),
+  getExpanded: () => aiPlan?.text || "",
+  formatFor: () =>
+    PromptFormat.formatFor("minimax_h3_local", "minimax-h3", mode()),
+  formats: () => PromptFormat.formats,
+  toast,
+});
 function tile(id, label, action) {
   const a = asset(id);
   return `<button type="button" class="tile ${a ? "filled" : ""}" aria-label="${esc(label || "添加素材")}" data-do="${action}" data-id="${id || ""}" title="${esc(a ? "" : label)}">${a ? thumb(a) : icon("plus")}${label ? `<span>${esc(label)}</span>` : ""}</button>`;
@@ -2943,6 +2968,8 @@ async function action(a, el) {
       break;
     case "aiOpen":
       return openAiExpand();
+    case "structure":
+      return structurePanel.open();
     case "aiDrop":
       aiPlan = null;
       aiChip();
@@ -4967,6 +4994,102 @@ function placePeek() {
       ? r.top - h - 9
       : Math.max(8, Math.min(innerHeight - h - 8, r.bottom + 9))) + "px";
 }
+// 素材使用规则：悬停素材时直接写「这条素材在片子里干什么」。
+// 规则写进【参考保留】段，和主站 ReferenceImageHover 的使用规则对齐。
+function referenceRuleLabel(id) {
+  return referenceTags(refs).get(id) || asset(id)?.tag || "";
+}
+function shotNumbers() {
+  const nodes = [{ type: "text", text: prompt.value }];
+  const timing = VideoPromptStructure?.shotTimes?.(nodes);
+  if (timing?.shots?.length) return timing.shots.map((_, i) => i + 1);
+  return [...new Set([...prompt.value.matchAll(/【镜头\s*(\d+)】/g)].map((m) => +m[1]))];
+}
+function rulesPanel(a) {
+  if (typeof ReferenceRules === "undefined" || !window.VideoPromptStructure) return null;
+  const label = referenceRuleLabel(a.id);
+  if (!label) return null;
+  const rules = ReferenceRules.parse(prompt.value);
+  const saved = rules.get(label) || { shots: [], mode: "", role: "", note: "" };
+  const shots = shotNumbers();
+  const wrap = document.createElement("div");
+  wrap.className = "peekRules";
+  wrap.innerHTML =
+    '<div class="prHead"><strong>使用规则</strong><span data-pr="label">' +
+    esc(label) +
+    "</span></div>" +
+    '<div class="prRow"><span>保留方式</span><div class="prChoices" data-pr="modes">' +
+    ReferenceRules.modes
+      .map(
+        (m) =>
+          `<button type="button" data-mode="${esc(m)}" class="${saved.mode === m ? "on" : ""}">${esc(m)}</button>`,
+      )
+      .join("") +
+    "</div></div>" +
+    '<label class="prRow"><span>参考角色</span><select data-pr="role"><option value="">不指定</option>' +
+    ReferenceRules.roles
+      .map((r) => `<option${saved.role === r ? " selected" : ""}>${esc(r)}</option>`)
+      .join("") +
+    "</select></label>" +
+    (shots.length
+      ? '<div class="prRow"><span>适用镜头</span><div class="prShots" data-pr="shots">' +
+        shots
+          .map(
+            (n) =>
+              `<button type="button" data-shot="${n}" class="${saved.shots.includes(n) ? "on" : ""}">镜头 ${n}</button>`,
+          )
+          .join("") +
+        "</div></div>"
+      : "") +
+    '<label class="prRow"><span>备注</span><input data-pr="note" spellcheck="false" placeholder="保留哪些特征…" value="' +
+    esc(saved.note || "") +
+    '"></label>' +
+    '<div class="prActions"><button type="button" data-pr="save" class="primary">写入参考保留</button>' +
+    (rules.has(label) ? '<button type="button" data-pr="remove">移除</button>' : "") +
+    "</div>";
+  const state = { shots: [...saved.shots], mode: saved.mode, role: saved.role };
+  const modes = wrap.querySelector('[data-pr="modes"]');
+  modes.onclick = (e) => {
+    const b = e.target.closest("[data-mode]");
+    if (!b) return;
+    state.mode = state.mode === b.dataset.mode ? "" : b.dataset.mode;
+    modes
+      .querySelectorAll("[data-mode]")
+      .forEach((x) => x.classList.toggle("on", x.dataset.mode === state.mode));
+  };
+  wrap.querySelector('[data-pr="role"]').onchange = (e) => {
+    state.role = e.target.value;
+  };
+  const shotsHost = wrap.querySelector('[data-pr="shots"]');
+  if (shotsHost)
+    shotsHost.onclick = (e) => {
+      const b = e.target.closest("[data-shot]");
+      if (!b) return;
+      const n = +b.dataset.shot;
+      state.shots = state.shots.includes(n)
+        ? state.shots.filter((v) => v !== n)
+        : [...state.shots, n].sort((x, y) => x - y);
+      shotsHost
+        .querySelectorAll("[data-shot]")
+        .forEach((x) => x.classList.toggle("on", state.shots.includes(+x.dataset.shot)));
+    };
+  const write = (remove) => {
+    const rule = {
+      label,
+      shots: state.shots,
+      mode: state.mode,
+      role: state.role,
+      note: wrap.querySelector('[data-pr="note"]').value.trim(),
+    };
+    prompt.value = ReferenceRules.apply(prompt.value, rule, { remove });
+    resizePrompt();
+    hidePeek();
+    toast(remove ? "已移除 " + label + " 的使用规则" : "已写入 " + label + " 的使用规则");
+  };
+  wrap.querySelector('[data-pr="save"]').onclick = () => write(false);
+  wrap.querySelector('[data-pr="remove"]')?.addEventListener("click", () => write(true));
+  return wrap;
+}
 function showPeek(anchor) {
   const id = anchor.dataset.ref || anchor.dataset.id,
     a = asset(id);
@@ -4999,6 +5122,11 @@ function showPeek(anchor) {
     peek
       .querySelectorAll("[data-peek]:not([data-peek=view])")
       .forEach((b) => b.remove());
+  // 创作栏里的素材可以就地写使用规则；成片详情里只做预览。
+  const composer = !history && !editing;
+  const rules = composer ? rulesPanel(a) : null;
+  if (rules) peek.append(rules);
+  peek.dataset.sticky = rules ? "1" : "";
   if (!peek.matches(":popover-open")) peek.showPopover();
   placePeek();
   reveal(peek, 7);
@@ -5279,8 +5407,9 @@ function adoptAi(run) {
   aiPrevious = text;
   aiDialog.close();
   aiChip();
+  structurePanel.refresh();
   if (run) return submit();
-  toast("已采用扩写稿 · 生成时直接交给引擎");
+  toast("已采用扩写稿 · 生成时直接交给引擎，结构面板可对照分段");
 }
 
 async function openAiSetup() {

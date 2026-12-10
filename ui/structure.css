@@ -1,0 +1,306 @@
+/* 提示词结构面板（六段卡片 + 格式映射）与素材使用规则悬停面板 */
+
+.structPanel {
+  width: min(1180px, 96vw);
+  height: min(760px, 90dvh);
+}
+.structPanel .bar h2 {
+  margin: 0;
+  font-size: 16px;
+}
+.structBadge {
+  font-size: 11px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 2px 9px;
+  white-space: nowrap;
+}
+.structSwitch {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #ffffff08;
+}
+.structSwitch button {
+  padding: 4px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.structSwitch button.on {
+  background: #bda1ff33;
+  color: #f2ecff;
+  box-shadow: inset 0 0 0 1px #bda1ff73;
+}
+.structPanel .bar select {
+  background: #ffffff0d;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 9px;
+  font-size: 13px;
+}
+.structBody {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 1px;
+  background: var(--line);
+  min-height: 0;
+  flex: 1;
+}
+.structSections {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  background: #1c1d22;
+  overflow: auto;
+  min-height: 0;
+}
+.structCard {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  padding: 12px 13px 13px;
+}
+.structCard header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.structIcon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  stroke: var(--accent);
+  stroke-width: 1.6;
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0.85;
+}
+.structCard h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+.structHint {
+  font-size: 11px;
+  color: var(--muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.structCard [data-count] {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--muted);
+  flex: none;
+}
+.structCard textarea {
+  width: 100%;
+  resize: none;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: #ffffff0a;
+  padding: 9px 11px;
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--text);
+}
+.structCard textarea:focus {
+  border-color: #bda1ff66;
+  background: #ffffff10;
+  outline: none;
+}
+.structCard textarea.readOnly {
+  color: #c9c8d3;
+  background: #ffffff06;
+}
+.structEmpty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.structSections > button.primary {
+  align-self: flex-start;
+  background: var(--accent);
+  color: #221833;
+  border-color: transparent;
+  padding: 7px 14px;
+  border-radius: 10px;
+  font-weight: 600;
+}
+.structOut {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  background: #1c1d22;
+  min-height: 0;
+}
+.structOut header {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.structOut header strong {
+  font-size: 13px;
+}
+.structOut header small {
+  font-size: 11px;
+  color: var(--muted);
+}
+.structOut pre {
+  flex: 1;
+  margin: 0;
+  overflow: auto;
+  min-height: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #101115;
+  padding: 12px 14px;
+  font: 12.5px/1.7 "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  color: #dfdfe8;
+}
+.structWarn {
+  margin: 0;
+  font-size: 12px;
+  color: #ffb4a2;
+}
+.structOut footer {
+  display: flex;
+  gap: 8px;
+}
+.structOut footer button {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 11px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.structOut footer button:hover {
+  color: var(--text);
+  background: #ffffff0d;
+}
+.structOut footer button[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+@media (max-width: 860px) {
+  .structBody {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: auto;
+  }
+  .structSections,
+  .structOut {
+    overflow: visible;
+  }
+  .structPanel {
+    height: 92dvh;
+  }
+}
+
+#refPeek:has(.peekRules) {
+  width: min(330px, 94vw);
+}
+.peekRules {
+  border-top: 1px solid #ffffff14;
+  margin-top: 8px;
+  padding: 10px 3px 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.prHead {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+}
+.prHead strong {
+  font-weight: 600;
+}
+.prHead span {
+  color: var(--accent);
+  font-size: 11px;
+}
+.prRow {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.prRow select,
+.prRow input {
+  width: 100%;
+  padding: 6px 9px;
+  border: 1px solid #ffffff1c;
+  border-radius: 9px;
+  background: #ffffff0d;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.prChoices,
+.prShots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.prChoices button,
+.prShots button {
+  padding: 5px 9px;
+  border: 1px solid #ffffff1c;
+  border-radius: 999px;
+  background: #ffffff08;
+  font-size: 11.5px;
+  color: #d2d1dc;
+}
+.prChoices button.on,
+.prShots button.on {
+  background: #bda1ff2e;
+  border-color: #bda1ff80;
+  color: #efe8ff;
+}
+.prActions {
+  display: flex;
+  gap: 6px;
+  padding-top: 2px;
+}
+.prActions button {
+  flex: 1;
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1px solid #ffffff1c;
+  font-size: 12px;
+  color: #d2d1dc;
+}
+.prActions button.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #221833;
+  font-weight: 600;
+}
+
+.structPanel .aiFoot button.primary {
+  flex: none;
+  width: auto;
+  min-width: 96px;
+}
+.structPanel .aiFoot small {
+  font-size: 12px;
+}
+
+#refPeek:has(.peekRules) .peekMedia :is(img, video) {
+  height: 104px;
+}
+#refPeek:has(.peekRules) .peekLabel {
+  padding: 7px 5px 4px;
+}
