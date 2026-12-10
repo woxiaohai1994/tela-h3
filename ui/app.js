@@ -570,13 +570,10 @@ function chip(i, label, dropdown = true) {
   return icon(i) + '<span class="chipLabel">' + esc(label) + '</span>' +
     (dropdown ? icon("chevron-down", "chev") : "");
 }
-function renderGenerationControls(size, duration, model, labels) {
-  size.innerHTML = chip("rectangle-horizontal", labels.size, !labels.locked);
-  if (labels.locked)
-    size.insertAdjacentHTML("beforeend", '<svg class="icon chev" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>');
-  duration.innerHTML = chip("clock", labels.duration);
-  model.innerHTML = chip("layers", labels.model);
-  model.title = labels.title;
+function renderGenerationControls(summary, title) {
+  const el = $("#params");
+  el.innerHTML = chip("sliders-horizontal", summary);
+  el.title = title;
 }
 function controls() {
   if(presets?.installed&&!sampling().includes(cfg.speed[mode()]))cfg.speed[mode()]=sampling()[0];
@@ -592,11 +589,14 @@ function controls() {
     frameMode ? "keyframes" : "reference",
     frameMode ? "首尾帧" : "全能参考",
   );
-  renderGenerationControls($("#size"), $("#duration"), $("#quality"), {
-    size: cfg.aspect + " · " + (sizePending ? "读取中" : cfg.size.join("×")),
-    duration: secondsLabel(cfg.frames), model: quality(),
-    title: "推理质量 · " + precisionLabel(activeFamily(), cfg.fidelity),
-  });
+  renderGenerationControls(
+    [
+      sizePending ? "画幅读取中" : cfg.size.join("×"),
+      secondsLabel(cfg.frames),
+      quality(),
+    ].join(" · "),
+    "生成参数 · " + precisionLabel(activeFamily(), cfg.fidelity),
+  );
   $("#audio").innerHTML = icon(cfg.audio === "none" ? "volume-x" : "volume-2");
   $("#audio").title =
     cfg.audio === "none" ? "无声，点击生成声音" : "生成声音，点击静音";
@@ -932,19 +932,10 @@ function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
         .join("") || menu("assets", "添加素材");
   } else
     box.innerHTML =
-      `<div class="bar" style="padding:0 0 10px"><h2>${name === "duration" ? "视频时长" : name === "quality" ? "推理质量" : "生成设置"}</h2><span class="grow"></span>${name === "settings" ? btn("reset", "恢复默认", "", "link") : ""}${ib("dismiss", "x", "收起")}</div>` +
-      (name === "settings"
-        ? sizePanel() + timePanel() + qualityPanel() + advanced()
-        : name === "duration"
-          ? timePanel()
-          : qualityPanel()) +
+      `<div class="bar" style="padding:0 0 10px"><h2>生成参数</h2><span class="grow"></span>${btn("reset", "恢复默认", "", "link")}${ib("dismiss", "x", "收起")}</div>` +
+      sizePanel() + timePanel() + qualityPanel() + advanced() +
       `<small>${mode() === "ref2va" ? "Ref2VA" : "FL2VA"} · ${precisionLabel(activeFamily(),cfg.fidelity)} · ${speeds[cfg.speed[mode()]]}</small>`;
-  if (name === "quality" && box.querySelector(".qModel")) {
-    box.querySelector(".bar .grow").after(box.querySelector(".qModel"));
-  }
   if (was && $("#advanced")) $("#advanced").open = true;
-  box.classList.toggle("shortPanel", name === "duration" || name === "quality");
-  box.classList.toggle("qualityPanel", name === "quality");
   box.classList.toggle("aboveControl", Boolean(popupAnchor));
   syncQualityChoices();
   positionComposerMenus();
@@ -1150,22 +1141,26 @@ function closeDrawer() {
 let lanShare;
 
 function lanShareContents() {
-  if (!lanShare) return '<p class="muted" role="status">正在读取局域网地址…</p>';
-  if (lanShare.error) return '<p class="muted" role="status">暂时无法读取局域网地址。</p>';
-  const addresses = (lanShare.addresses || []).map(address => `<div class="lanAddress">
-    <input type="text" readonly aria-label="H3 局域网地址" value="${esc(address)}">
-    <button type="button" data-do="copyLanAddress">复制</button></div>`).join('');
-  if (lanShare.mode === "local")
-    return `<p class="muted" role="status">本机模式：只有这台电脑能打开工作台。</p>
-      <div class="between">${btn("lanModeOn", "开启局域网访问", "", "primary")}</div>
-      <p class="muted">开启后同一网络的电脑和手机可用显示的地址打开。工作台没有账号鉴权，请只在可信网络使用。</p>`;
-  const off = btn("lanModeOff", "关闭局域网访问", "", "");
-  const share = lanShare.shared
-    ? "<p class=\"muted\" role=\"status\">主站共享已启用。请从访问端打开下方地址，确认能访问后再添加到主站。</p>"
-    : "<p class=\"muted\" role=\"status\">局域网访问已开启。同一网络的设备可用下方地址打开，无需密钥。主站接入需要主站共享模式。</p>";
-  if (!addresses)
-    return `${share}<p class="muted" role="status">本机的局域网 IPv4 地址暂时无法连接服务，请检查网卡连接。</p><div class="between">${off}</div>`;
-  return `${share}${addresses}<div class="between">${off}</div>`;
+  const shell = (state, on, body, toggle = true) =>
+    `<section class="lanCard" aria-label="局域网接入"><div class="lanHead"><div class="lanTitle"><h3>局域网接入</h3><small class="lanState" data-on="${on}">${state}</small></div>${
+      toggle
+        ? `<button type="button" role="switch" class="lanToggle" aria-checked="${on}" aria-label="局域网访问" title="${on ? "关闭局域网访问" : "开启局域网访问"}" data-do="${on ? "lanModeOff" : "lanModeOn"}"></button>`
+        : ""
+    }</div>${body}</section>`;
+  if (!lanShare) return shell("正在读取…", false, '<div class="lanBody"><p class="lanNote">正在检查网卡状态…</p></div>', false);
+  if (lanShare.error)
+    return shell("无法读取状态", false, `<div class="lanBody"><p class="lanNote">暂时读不到局域网状态，请确认后台仍在运行。</p><div class="between"><button type="button" class="lanRetry" data-do="lanRetry">重新读取</button></div></div>`);
+  const on = !!lanShare.mode && lanShare.mode !== "local";
+  if (!on)
+    return shell("未开启", false, `<div class="lanBody"><p class="lanHint">开启后，同一网络的电脑和手机用下面这个地址直接打开工作台，不用装任何东西。</p><p class="lanNote">工作台没有账号鉴权，请在可信网络内使用，不要映射到公网。</p></div>`);
+  const state = lanShare.shared ? "主站共享" : "已开启";
+  const items = (lanShare.addresses || [])
+    .map(address => `<li class="lanItem"><input class="lanAddr" readonly aria-label="工作台局域网地址" value="${esc(address)}"><button type="button" class="lanCopy" data-do="copyLanAddress">复制链接</button></li>`)
+    .join("");
+  const body = items
+    ? `<div class="lanBody"><p class="lanHint">把这个链接发给同一网络的人，浏览器打开即可使用。</p><ul class="lanList">${items}</ul><p class="lanNote">${lanShare.shared ? "主站共享已启用，主站任务与工作台共用同一条队列。" : "主站接入需要主站共享模式。"}工作台没有账号鉴权，请勿映射到公网。</p></div>`
+    : `<div class="lanBody"><p class="lanNote">已开启局域网访问，但这台机器的网卡地址暂时连不上服务。请检查网线或 Wi-Fi 后点重新读取。</p><div class="between"><button type="button" class="lanRetry" data-do="lanRetry">重新读取</button></div></div>`;
+  return shell(state, true, body);
 }
 
 async function readLanShare() {
@@ -1176,7 +1171,8 @@ async function readLanShare() {
 
 async function switchLanMode(mode) {
   const panel = $('#lanShare');
-  if (panel) panel.innerHTML = '<p class="muted" role="status">正在重启后台，请稍候…</p>';
+  lanShare = null;
+  if (panel) panel.innerHTML = lanShareContents();
   try {
     await api('lan-mode', { mode });
   } catch (e) {
@@ -1184,6 +1180,7 @@ async function switchLanMode(mode) {
     return readLanShare();
   }
   toast(mode === "local" ? "正在关闭局域网访问" : "正在开启局域网访问");
+  sessionStorage.setItem("studio.reopenPrefs", "1");
   await new Promise(r => setTimeout(r, 1500));
   for (let i = 0; i < 60; i++) {
     try {
@@ -1237,8 +1234,14 @@ function drawDrawer() {
         })
         .join("");
   if (drawer === "prefs")
-    html = `<label class="field">悬停静音预览<input id="hoverPref" type="checkbox" ${prefs.hover ? "checked" : ""}></label><label class="field">播放器循环播放<input id="loopPref" type="checkbox" ${prefs.loop ? "checked" : ""}></label><p class="muted">悬停预览只播放一次。播放器中按空格暂停，左右逐帧，上下切换作品，F 全屏，M 静音，L 切换循环。</p>
-      <section aria-label="局域网接入"><h3>局域网接入</h3><div id="lanShare">${lanShareContents()}</div></section>`;
+    html = `<section class="prefGroup"><h3>播放</h3>
+      <label class="field">悬停静音预览<input id="hoverPref" type="checkbox" ${prefs.hover ? "checked" : ""}></label>
+      <label class="field">播放器循环播放<input id="loopPref" type="checkbox" ${prefs.loop ? "checked" : ""}></label>
+      <p class="muted">悬停预览只播放一次。播放器中按空格暂停，左右逐帧，上下切换作品，F 全屏，M 静音，L 切换循环。</p></section>
+      <section class="prefGroup"><h3>AI 扩写</h3>
+      <p class="muted">配置扩写提示词用的模型接口。密钥只存在本机 config/llm.json，不会上传，也不进 git。</p>
+      ${btn("aiSetup", "配置扩写接口")}</section>
+      <div id="lanShare">${lanShareContents()}</div>`;
   if (drawer === "queue")
     html =
       btn("pause", paused ? "继续队列" : "暂停后续任务") +
@@ -1265,7 +1268,7 @@ function drawDrawer() {
         ${shownTaskPage ? btn("previousTaskPage", "上一页") : ""}
         <small>第 ${shownTaskPage + 1} 页</small>
         ${moreTasks ? btn("nextTaskPage", "下一页") : ""}</div>` : "");
-  if(drawer==="prefs")html+='<h3>关于 Tela H3</h3><p>原作者 · 小海（woxiaohai1994）</p><a href="https://github.com/woxiaohai1994/tela-h3" target="_blank" rel="noopener noreferrer">项目主页与使用许可 ↗</a>';
+  if(drawer==="prefs")html+='<section class="prefGroup"><h3>关于 Tela H3</h3><p class="muted">原作者 · 小海（woxiaohai1994）</p><a href="https://github.com/woxiaohai1994/tela-h3" target="_blank" rel="noopener noreferrer">项目主页与使用许可 ↗</a></section>';
   $("#drawerBody").innerHTML = html;
   reveal($("#drawerBody"), 4);
 }
@@ -2673,6 +2676,9 @@ async function action(a, el) {
       return switchLanMode("lan");
     case "lanModeOff":
       return switchLanMode("local");
+    case "lanRetry":
+      lanShare = null;
+      return readLanShare();
     case "closeDrawer":
       closeDrawer();
       break;
@@ -2749,10 +2755,9 @@ async function action(a, el) {
         frameMode ? "framesMode" : "auto",
       );
       return;
+    case "params":
     case "settings":
-    case "duration":
-    case "quality":
-      popup(pop === a && popupAnchor === el ? "" : a, false, el);
+      popup(pop === "settings" && popupAnchor === el ? "" : "settings", false, el);
       break;
     case "auto":
     case "framesMode":
@@ -3546,6 +3551,10 @@ async function init() {
   gallery(true);
   await refresh();
   setInterval(refresh, 1500);
+  if (sessionStorage.getItem("studio.reopenPrefs")) {
+    sessionStorage.removeItem("studio.reopenPrefs");
+    openDrawer("prefs");
+  }
 }
 
 // A shared keyboard-accessible floating menu for toolbar, settings and playback.
@@ -5210,6 +5219,7 @@ function adoptAi(run) {
 }
 
 async function openAiSetup() {
+  if ($("#drawer").open) closeDrawer();
   const cfg = await pickProviderOptions(true);
   aiConfig = cfg;
   const pick = $("#aiPick");
