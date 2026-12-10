@@ -7,7 +7,7 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <title>Tela H3 · 视频工作台</title>
-    <link rel="stylesheet" href="/ui/style.css?v=native70-preview" />
+    <link rel="stylesheet" href="/ui/style.css?v=ai1" />
     <link rel="stylesheet" href="/ui/port/canvas-video-edit.css"/>
     <link rel="stylesheet" href="/ui/port/image-annotation-tools.css"/>
     <link rel="stylesheet" href="/ui/port/image-editor-panel.css"/>
@@ -119,12 +119,14 @@
           <button id="mode" data-do="mode"></button
           ><button id="aiExpandBtn" data-do="aiOpen" title="AI 扩写提示词">
             <i data-i="sparkles"></i>扩写</button
-          ><button id="size" aria-controls="popup" aria-expanded="false" data-do="settings"></button
-          ><button id="duration" aria-controls="popup" aria-expanded="false" data-do="duration"></button
-          ><button id="quality" aria-controls="popup" aria-expanded="false" data-do="quality"></button
+          ><button
+            id="params"
+            aria-controls="popup"
+            aria-expanded="false"
+            data-do="params"
+            title="生成参数：分辨率、时长、推理质量"
+          ></button
           ><button id="audio" data-do="audio"></button
-          ><button data-do="settings" aria-controls="popup" aria-expanded="false" title="生成设置">
-            <i data-i="sliders-horizontal"></i></button
           ><span class="grow"></span
           ><div class="submitControls"><button
             id="plan"
@@ -328,7 +330,7 @@
     <dialog id="ask"></dialog>
     <div id="toast" role="status" hidden></div>
     <script src="/ui/edit-drafts.js"></script>
-    <script type="module" src="/ui/app.js?v=video73-preview"></script>
+    <script type="module" src="/ui/app.js?v=ai1"></script>
   <script defer src="/ui/h3-queue.js"></script>
 </body>
 </html>
