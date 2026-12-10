@@ -790,8 +790,8 @@ function timePanel() {
     `<div class="durStepper"><button type="button" data-duration-step="-1" title="缩短" aria-label="缩短">−</button>` +
     `<output id="seconds">${text}</output>` +
     `<button type="button" data-duration-step="1" title="延长" aria-label="延长">＋</button></div></div></div>` +
-    `<input class="pRange" type="range" id="durationSlider" min="0" max="${stops.length - 1}" step="1" value="${idx}" aria-label="视频时长" aria-valuetext="${text}">` +
-    `<div class="pTicks">${tick.map((n) => `<button type="button" data-seconds="${n}">${secondsLabel(n)}</button>`).join("")}</div>`
+    `<div class="pRangeWrap"><input class="pRange" type="range" id="durationSlider" min="0" max="${stops.length - 1}" step="1" value="${idx}" aria-label="视频时长" aria-valuetext="${text}">` +
+    `<div class="pTicks">${tick.map((n) => `<button type="button" data-seconds="${n}">${secondsLabel(n)}</button>`).join("")}</div></div>`
   );
 }
 function durationIndex(i) {
@@ -938,8 +938,15 @@ function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
 }
 
 function placeAboveControl(surface, anchor, bounds = { left: 0, bottom: innerHeight }) {
+  // 窄屏（手机）上先把面板宽度收进视口，否则右侧一整列按钮会被裁掉。
+  surface.style.width = "";
+  const room = innerWidth - 16;
+  let panelWidth = surface.offsetWidth;
+  if (panelWidth > room) {
+    surface.style.width = room + "px";
+    panelWidth = room;
+  }
   const { left, top, width } = anchor.getBoundingClientRect();
-  const panelWidth = surface.offsetWidth;
   const centered = left + (width - panelWidth) / 2;
   const x = Math.max(8, Math.min(innerWidth - panelWidth - 8, centered));
   surface.style.setProperty("--control-left", x - bounds.left + "px");
@@ -1229,13 +1236,16 @@ function drawDrawer() {
         })
         .join("");
   if (drawer === "prefs")
-    html = `<section class="prefGroup"><h3>播放</h3>
-      <label class="field">悬停静音预览<input id="hoverPref" type="checkbox" ${prefs.hover ? "checked" : ""}></label>
-      <label class="field">播放器循环播放<input id="loopPref" type="checkbox" ${prefs.loop ? "checked" : ""}></label>
-      <p class="muted">悬停预览只播放一次。播放器中按空格暂停，左右逐帧，上下切换作品，F 全屏，M 静音，L 切换循环。</p></section>
-      <section class="prefGroup"><h3>AI 扩写</h3>
-      <p class="muted">配置扩写提示词用的模型接口。密钥只存在本机 config/llm.json，不会上传，也不进 git。</p>
-      ${btn("aiSetup", "配置扩写接口")}</section>
+    html =
+      `<section class="pSection">${pCap("播放")}
+        <label class="pRow" for="hoverPref"><span class="pKey">悬停静音预览</span><span class="pVal"><input id="hoverPref" type="checkbox" ${prefs.hover ? "checked" : ""}></span></label>
+        <label class="pRow" for="loopPref"><span class="pKey">播放器循环播放</span><span class="pVal"><input id="loopPref" type="checkbox" ${prefs.loop ? "checked" : ""}></span></label>
+        <p class="pHint">悬停预览只播放一次。播放器中按空格暂停，左右逐帧，上下切换作品，F 全屏，M 静音，L 切换循环。</p>
+      </section>
+      <section class="pSection">${pCap("AI 扩写")}
+        <div class="pRow"><span class="pKey">模型接口</span><span class="pVal">${btn("aiSetup", "配置扩写接口", "", "pBtn")}</span></div>
+        <p class="pHint">密钥只存在本机 config/llm.json，不会上传，也不进 git。</p>
+      </section>
       <div id="lanShare">${lanShareContents()}</div>`;
   if (drawer === "queue")
     html =
@@ -1263,7 +1273,12 @@ function drawDrawer() {
         ${shownTaskPage ? btn("previousTaskPage", "上一页") : ""}
         <small>第 ${shownTaskPage + 1} 页</small>
         ${moreTasks ? btn("nextTaskPage", "下一页") : ""}</div>` : "");
-  if(drawer==="prefs")html+='<section class="prefGroup"><h3>关于 Tela H3</h3><p class="muted">原作者 · 小海（woxiaohai1994）</p><a href="https://github.com/woxiaohai1994/tela-h3" target="_blank" rel="noopener noreferrer">项目主页与使用许可 ↗</a></section>';
+  if (drawer === "prefs")
+    html +=
+      `<section class="pSection">${pCap("关于 Tela H3")}
+        <div class="pRow"><span class="pKey">作者</span><span class="pVal">小海（woxiaohai1994）</span></div>
+        <div class="pRow"><span class="pKey">许可</span><span class="pVal"><a class="pLink" href="https://github.com/woxiaohai1994/tela-h3" target="_blank" rel="noopener noreferrer">项目主页与使用许可 ↗</a></span></div>
+      </section>`;
   $("#drawerBody").innerHTML = html;
   reveal($("#drawerBody"), 4);
 }

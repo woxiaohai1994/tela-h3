@@ -3267,15 +3267,17 @@ dialog::backdrop {
 .seg {
   display: flex;
   flex: 1;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
   padding: 3px;
   background: var(--ctl);
   border: 1px solid var(--ctl-line);
   border-radius: var(--r2);
 }
+/* 宽度跟着文字走：以文字宽度为基准，剩余空间平均分配，
+   短标签（1:1）不会撑出大片空白，长标签（全高清级）也不会被挤到换行。 */
 .seg > button {
-  flex: 1 1 0;
+  flex: 1 1 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -3312,10 +3314,17 @@ dialog::backdrop {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* 多行分段（比例）：三列按文字宽度自适应，剩余空间平分到列间，
+   两行都对得齐，不会出现最后一行单个按钮被拉满的畸形。 */
 .seg.wrap {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
-  gap: 2px;
+  grid-template-columns: repeat(3, auto);
+  justify-content: space-between;
+  gap: 4px;
+}
+.seg.wrap > button {
+  flex: none;
+  padding: 0 10px;
 }
 .seg .shape {
   display: grid;
@@ -3339,15 +3348,22 @@ dialog::backdrop {
   display: block;
   margin: 6px 0 0;
 }
-.pSection > .pRange,
-.pSection > .pTicks {
+/* 滑杆与刻度统一缩进到「值」这一列，和上面的参数值左对齐。
+   用外层容器定位：range 输入框自带 margin:0 / width 规则，直接给 .pRange
+   设外边距会被输入框的通用规则吃掉。 */
+.pRangeWrap {
   width: calc(100% - 76px - var(--gap-row));
-  margin-left: calc(76px + var(--gap-row));
+  margin: 6px 0 0 calc(76px + var(--gap-row));
+}
+.pRangeWrap > .pRange {
+  width: 100%;
+  margin: 0;
 }
 .pTicks {
   display: flex;
   justify-content: space-between;
-  margin-top: 2px;
+  width: calc(100% - 76px - var(--gap-row));
+  margin: 2px 0 0 calc(76px + var(--gap-row));
 }
 .pTicks button {
   padding: 3px 0;
@@ -3616,4 +3632,167 @@ dialog::backdrop {
 }
 #popup.paramsPanel .pRow {
   min-height: 38px;
+}
+
+/* ============================================================
+   工作台设置（prefs 抽屉）：与生成参数共用同一套设计语言
+   区块说明 pCap / 参数行 pRow / 面板按钮 pBtn / 开关 pSwitch
+   ============================================================ */
+#drawerBody .pSection {
+  padding: 14px 0 6px;
+  border-top: 1px solid var(--line);
+}
+#drawerBody .pSection:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+#drawerBody .pCap {
+  margin: 0 0 2px;
+}
+#drawerBody .pRow {
+  display: flex;
+  grid-template-columns: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-row);
+  min-height: 42px;
+  padding: 5px 0;
+  border-bottom: 1px solid #ffffff0f;
+  cursor: default;
+}
+#drawerBody .pRow:last-of-type {
+  border-bottom: 0;
+}
+#drawerBody .pRow > .pKey {
+  font-size: var(--fs-key);
+  font-weight: 400;
+  color: var(--muted);
+}
+#drawerBody .pRow > .pVal {
+  margin-left: auto;
+  justify-content: flex-end;
+  gap: 6px;
+  font-size: var(--fs-val);
+  color: #d3d2dd;
+}
+#drawerBody .pHint {
+  margin: 8px 0 2px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: #83848f;
+}
+#drawerBody .pLink {
+  color: var(--accent);
+  font-size: 12.5px;
+}
+#drawerBody .pLink:hover {
+  text-decoration: underline;
+}
+/* 开关：与面板按钮同高同圆角，只用一条滑块指示状态 */
+#drawerBody .pRow input[type="checkbox"] {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--ctl-line);
+  border-radius: 999px;
+  background: var(--ctl);
+  cursor: pointer;
+  transition:
+    background-color 0.16s,
+    border-color 0.16s;
+}
+#drawerBody .pRow input[type="checkbox"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #8b8b97;
+  transition:
+    transform 0.18s,
+    background-color 0.18s;
+}
+#drawerBody .pRow input[type="checkbox"]:checked {
+  background: #6b52c4;
+  border-color: #8a72e0;
+}
+#drawerBody .pRow input[type="checkbox"]:checked::after {
+  transform: translateX(16px);
+  background: #fff;
+}
+#drawerBody .pRow input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* 局域网卡片：压平卡片外壳，标题与说明回到面板节奏 */
+#drawerBody .lanCard {
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+  background: none;
+  overflow: visible;
+  padding: 14px 0 6px;
+}
+#drawerBody .lanHead {
+  align-items: baseline;
+  padding: 0;
+  margin: 0 0 2px;
+}
+#drawerBody .lanTitle h3 {
+  margin: 0;
+  font-size: var(--fs-cap);
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  color: var(--muted);
+}
+#drawerBody .lanState {
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 1.6;
+  background: #ffffff0f;
+}
+#drawerBody .lanBody {
+  padding: 0;
+}
+#drawerBody .lanBody > p {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: #83848f;
+}
+#drawerBody .lanList {
+  gap: 6px;
+  margin: 8px 0 0;
+}
+#drawerBody .lanAddr {
+  height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r1);
+  background: var(--ctl);
+  font-size: 12.5px;
+}
+#drawerBody .lanCopy,
+#drawerBody .lanRetry {
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--ctl-line);
+  border-radius: var(--r1);
+  background: var(--ctl);
+  color: #d3d2dd;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+#drawerBody .lanCopy:hover,
+#drawerBody .lanRetry:hover {
+  background: var(--ctl-h);
+  border-color: var(--ctl-line);
+  color: var(--text);
 }
