@@ -2966,9 +2966,6 @@ async function action(a, el) {
       return saveAiSetup();
     case "aiTest":
       return testAiSetup();
-    case "aiReExpand":
-      if (!versionCtx) break;
-      return openAiExpand({ ...versionCtx });
     case "verTab": {
       const host = $("#promptBlock");
       if (!host || !current) break;
@@ -5153,7 +5150,6 @@ let aiPlan = null;        // 本次要提交的扩写稿 {text, draft, root, par
 let aiPrevious = "";      // 上一次扩写稿，作为可选的上下文
 let aiBusy = false;
 let aiConfig = null;      // {active, providers}
-let versionCtx = null;    // 版本面板当前的上下文
 
 const aiDialog = $("#aiExpand");
 const aiSetupDialog = $("#aiSetup");
@@ -5208,25 +5204,15 @@ async function pickProviderOptions(force) {
   return cfg;
 }
 
-async function openAiExpand(fromWork) {
+async function openAiExpand() {
   aiError("");
   aiStatus("");
-  let draft = "";
-  let root = "";
-  let parent = "";
-  if (fromWork) {
-    draft = fromWork.draft || "";
-    aiPrevious = fromWork.expanded || "";
-    root = fromWork.root || "";
-    parent = fromWork.id || "";
-  } else {
-    draft = aiPlan?.draft || prompt.value.trim();
-    aiPrevious = aiPlan?.text || aiPrevious || "";
-    root = aiPlan?.root || "";
-    parent = aiPlan?.parent || "";
-  }
+  const draft = aiPlan?.draft || prompt.value.trim();
+  const root = aiPlan?.root || "";
+  const parent = aiPlan?.parent || "";
+  aiPrevious = aiPlan?.text || aiPrevious || "";
   aiDraftEl.value = draft;
-  aiResultEl.value = fromWork ? aiPrevious : aiPlan?.text || "";
+  aiResultEl.value = aiPlan?.text || "";
   aiPrevRow.hidden = !aiPrevious;
   aiPrevEl.checked = !!aiPrevious;
   aiDialog.dataset.root = root;
@@ -5381,11 +5367,10 @@ async function renderVersions(t) {
   const draft = p.prompt_draft || p.original_prompt || "";
   const expanded = p.prompt_expanded || "";
   const rows = data.versions || [];
-  versionCtx = { id: t.id, draft, expanded, root: data.root };
   host.dataset.draft = draft;
   host.dataset.expanded = expanded;
   host.innerHTML =
-    (rows.length > 1
+    rows.length > 1
       ? `<div class="pSection"><div class="pCapRow">${pCap("版本")}<small>${rows.length} 个版本</small></div>` +
         `<ol class="versionList">` +
         rows
@@ -5398,12 +5383,7 @@ async function renderVersions(t) {
           )
           .join("") +
         `</ol></div>`
-      : "") +
-    (draft
-      ? `<div class="pFoot">` +
-        btn("aiReExpand", "回到原稿再扩写", "从这份原稿重新扩写，可带上当前扩写稿作为上下文", "pBtn") +
-        `</div>`
-      : "");
+      : "";
 }
 
 $("#aiPick")?.addEventListener("change", fillAiSetup);
