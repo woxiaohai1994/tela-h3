@@ -55,10 +55,15 @@ class SharedQueue(unittest.TestCase):
     def test_workbench_shows_the_shared_address_and_actual_port(self):
         endpoint=next(r.endpoint for r in self.server.app.routes if r.path=="/api/lan-share")
         request=SimpleNamespace(scope={"server":("0.0.0.0",8090)})
-        with patch("shared_worker.lan_addresses",return_value=["192.168.1.23"]),patch.object(bridge,"lan_share",True):
+        with (patch("shared_worker.lan_addresses", return_value=["192.168.1.23", "192.168.2.23"]),
+              patch("shared_worker.listening", side_effect=[True, False]) as listening,
+              patch.object(bridge, "lan_share", True)):
             self.assertEqual(endpoint(request),{"enabled":True,"addresses":["http://192.168.1.23:8090"]})
-        with patch("shared_worker.lan_addresses",return_value=[]),patch.object(bridge,"lan_share",False):
+            listening.assert_any_call(8090, host="192.168.1.23")
+            listening.assert_any_call(8090, host="192.168.2.23")
+        with patch("shared_worker.lan_addresses") as lookup, patch.object(bridge, "lan_share", False):
             self.assertEqual(endpoint(request),{"enabled":False,"addresses":[]})
+            lookup.assert_not_called()
 
     def test_windows_lan_listing_uses_only_active_physical_adapters(self):
         import shared_worker

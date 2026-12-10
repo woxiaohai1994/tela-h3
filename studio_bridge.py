@@ -68,9 +68,9 @@ def install(s):
 
     @s.app.get("/api/lan-share")
     def share_status(request: Request):
-        from shared_worker import lan_addresses
+        from shared_worker import listening_lan_urls
         port = (request.scope.get("server") or (None,8080))[1]
-        return dict(enabled=lan_share,addresses=[f"http://{address}:{port}" for address in lan_addresses()])
+        return dict(enabled=lan_share, addresses=listening_lan_urls(port) if lan_share else [])
 
     @api.get("/queue")
     def queue_info():

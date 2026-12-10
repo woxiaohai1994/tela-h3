@@ -1152,11 +1152,13 @@ let lanShare;
 function lanShareContents() {
   if (!lanShare) return '<p class="muted" role="status">正在读取局域网地址…</p>';
   if (lanShare.error) return '<p class="muted" role="status">暂时无法读取局域网地址。</p>';
-  const state = lanShare.enabled ? '局域网共享已启用。' : '局域网共享未启用。使用 start.bat lan-share 启动后可添加到主站。';
+  if (!lanShare.enabled) return '<p class="muted" role="status">主站共享未启用。退出旧后台后，用 start.bat lan-share 启动。</p>';
   const addresses = lanShare.addresses.map(address => `<div class="lanAddress">
     <input type="text" readonly aria-label="H3 局域网地址" value="${esc(address)}">
     <button type="button" data-do="copyLanAddress">复制</button></div>`).join('');
-  return `<p class="muted" role="status">${state}</p>${addresses || '<p class="muted">未检测到局域网 IPv4 地址。</p>'}`;
+  return addresses
+    ? `<p class="muted" role="status">局域网共享已启用。请从访问端打开下方地址，确认能访问后再添加到主站。</p>${addresses}`
+    : '<p class="muted" role="status">已开启共享模式，但本机的局域网 IPv4 地址无法连接服务。请检查网卡连接及后台的启动方式。</p>';
 }
 
 async function readLanShare() {
