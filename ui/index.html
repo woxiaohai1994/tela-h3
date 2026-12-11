@@ -7,8 +7,8 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <title>Tela H3 · 视频工作台</title>
-    <link rel="stylesheet" href="/ui/style.css?v=struct26" />
-    <link rel="stylesheet" href="/ui/structure.css?v=struct26" />
+    <link rel="stylesheet" href="/ui/style.css?v=hover1" />
+    <link rel="stylesheet" href="/ui/structure.css?v=peek1" />
     <link rel="stylesheet" href="/ui/port/canvas-video-edit.css"/>
     <link rel="stylesheet" href="/ui/port/image-annotation-tools.css"/>
     <link rel="stylesheet" href="/ui/port/image-editor-panel.css"/>
@@ -55,8 +55,8 @@
           <path fill="#9870e8" d="M13 14h14v14l-14 7z" />
           <path fill="#714cc1" d="m13 14 14 7v-7z" /></svg
         >Tela H3</strong
-      ><button class="active" data-do="home">创作</button
-      ><button data-do="assets">素材库</button><span class="grow"></span
+      ><button class="active" data-do="navWorks">创作</button
+      ><button data-do="navAssets">素材库</button><span class="grow"></span
       ><span data-h3-queue role="status"></span><button id="gpu" data-do="gpuInfo" aria-label="查看电脑负载和已加载模型">
         连接中</button
       ><button data-do="queue">
@@ -66,14 +66,14 @@
       </button>
     </header>
     <main>
-      <div class="toolbar">
+      <div class="toolbar" id="worksBar">
         <h1>我的作品</h1>
         <button id="filter" data-list="filter" aria-haspopup="listbox"></button
         ><span class="grow"></span
         ><input
           id="search"
           type="search"
-          placeholder="搜索提示词或种子"
+          placeholder="搜索提示词、名字或标签"
           hidden
         /><button data-do="selectMode" id="selectMode">选择</button
         ><button data-do="trash" title="回收站"><i data-i="trash-2"></i></button
@@ -87,9 +87,31 @@
           aria-label="每行视频数量"
         ></button>
       </div>
+      <div class="toolbar" id="assetBar" hidden>
+        <h1>素材库</h1>
+        <button id="assetFilter" data-list="assetFilter" aria-haspopup="listbox"></button
+        ><span class="grow"></span
+        ><input
+          id="assetSearch"
+          type="search"
+          placeholder="搜索素材名称或标签"
+          hidden
+        /><button data-do="uploadAssets" title="上传素材">
+          <i data-i="upload"></i></button
+        ><button data-do="assetSearch" title="搜索">
+          <i data-i="search"></i></button
+        ><button
+          id="assetColumns"
+          data-list="columns"
+          aria-haspopup="listbox"
+          aria-label="每行素材数量"
+        ></button>
+      </div>
+      <div id="tagBar" class="tagBar" hidden></div>
       <div id="selectionBar" class="wrap" hidden></div>
       <div id="galleryScroll" tabindex="0" aria-label="滚动浏览作品">
         <section id="grid" aria-label="作品画廊"></section>
+        <section id="assetGrid" aria-label="素材列表" hidden></section>
         <button id="more" data-do="more" hidden>加载更多</button>
       </div>
     </main>
@@ -102,18 +124,26 @@
         <div id="dropHint" aria-live="polite"></div>
         <div class="compose">
           <div id="inputs"></div>
-          <div
-            id="prompt"
-            contenteditable="true"
-            role="textbox"
-            aria-multiline="true"
-            aria-label="视频提示词"
-            data-placeholder="描述画面、动作和声音，输入 @ 引用素材…"
-            spellcheck="false"
-          ></div>
+          <button
+            class="promptClear"
+            data-do="clear"
+            title="清空"
+            aria-label="清空提示词"
+          ><i data-i="trash-2"></i></button>
           <button data-do="expand" title="展开或收起提示词">
             <i data-i="maximize-2"></i>
           </button>
+          <div class="promptWrap">
+            <div
+              id="prompt"
+              contenteditable="true"
+              role="textbox"
+              aria-multiline="true"
+              aria-label="视频提示词"
+              data-placeholder="描述画面、动作和声音，输入 @ 引用素材…"
+              spellcheck="false"
+            ></div>
+          </div>
         </div>
         <div id="aiChip" class="aiChip" hidden></div>
         <div class="controls">
@@ -138,6 +168,21 @@
             aria-label="AI 扩写提示词"
           ><i data-i="sparkles"></i></button
           ><span class="grow"></span
+          ><div id="seedBar">
+            <button
+              id="seedToggle"
+              data-do="seedToggle"
+              aria-pressed="false"
+              title="种子模式"
+            ></button
+            ><button
+              id="seedHistory"
+              data-do="seedHistory"
+              aria-controls="popup"
+              aria-expanded="false"
+              title="最近用过的种子"
+            ></button>
+          </div
           ><div class="submitControls"><small id="estimate"></small
           ><div class="submitPair"><button
             id="plan"
@@ -258,6 +303,33 @@
         ><button data-do="closeCapture">取消</button>
       </div>
     </dialog>
+    <dialog id="pickLibrary" aria-labelledby="pickTitle">
+      <div class="bar">
+        <h2 id="pickTitle"><i data-i="grid-3x3"></i>素材库</h2>
+        <span class="grow"></span
+        ><button data-do="pickUpload" title="上传文件">
+          <i data-i="upload"></i><span>上传</span></button
+        ><button data-do="closePick" title="关闭"><i data-i="x"></i></button>
+      </div>
+      <div class="pickTools">
+        <div class="pickTabs" role="tablist" aria-label="内容来源">
+          <button type="button" data-pick="works" role="tab" aria-selected="true">
+            <i data-i="layers"></i>创作<em id="pickWorkCount">0</em></button
+          ><button type="button" data-pick="assets" role="tab" aria-selected="false">
+            <i data-i="grid-3x3"></i>素材<em id="pickAssetCount">0</em>
+          </button>
+        </div>
+        <label class="pickSearch"
+          ><i data-i="search"></i
+          ><input
+            id="pickSearch"
+            type="search"
+            placeholder="搜索名字、提示词或标签"
+            aria-label="搜索素材和创作"
+        /></label>
+      </div>
+      <div id="pickGrid" class="pickGrid" role="list"></div>
+    </dialog>
     <dialog id="planner" aria-labelledby="planTitle"></dialog>
     <dialog id="continuation" class="canvas-ai-panel" aria-labelledby="continuationTitle">
       <div id="editSurface"><div id="timelineHost"></div><div id="markLayer" class="canvas-ai-layer"></div></div>
@@ -342,7 +414,8 @@
     <script src="/ui/prompt-format.js"></script>
     <script src="/ui/reference-rules.js"></script>
     <script src="/ui/structure-panel.js"></script>
-    <script type="module" src="/ui/app.js?v=struct26"></script>
+    <script defer src="/ui/tooltip.js?v=tip2"></script>
+    <script type="module" src="/ui/app.js?v=mention1"></script>
   <script defer src="/ui/h3-queue.js"></script>
 </body>
 </html>

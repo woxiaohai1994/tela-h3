@@ -55,15 +55,51 @@ class SharedQueue(unittest.TestCase):
     def test_workbench_shows_the_shared_address_and_actual_port(self):
         endpoint=next(r.endpoint for r in self.server.app.routes if r.path=="/api/lan-share")
         request=SimpleNamespace(scope={"server":("0.0.0.0",8090)})
+        bridge.lan_cache.update(at=0.0,port=None,urls=[])
         with (patch("shared_worker.lan_addresses", return_value=["192.168.1.23", "192.168.2.23"]),
               patch("shared_worker.listening", side_effect=[True, False]) as listening,
-              patch.object(bridge, "lan_share", True)):
-            self.assertEqual(endpoint(request),{"enabled":True,"addresses":["http://192.168.1.23:8090"]})
+              patch.object(self.server, "access_mode", return_value="lan-share"),
+              patch.object(bridge, "share_on", return_value=True)):
+            self.assertEqual(endpoint(request),
+                {"enabled":True,"shared":True,"mode":"lan-share","addresses":["http://192.168.1.23:8090"]})
             listening.assert_any_call(8090, host="192.168.1.23")
             listening.assert_any_call(8090, host="192.168.2.23")
-        with patch("shared_worker.lan_addresses") as lookup, patch.object(bridge, "lan_share", False):
-            self.assertEqual(endpoint(request),{"enabled":False,"addresses":[]})
+        with (patch("shared_worker.lan_addresses") as lookup, patch.object(bridge, "share_on", return_value=False),
+              patch.object(self.server, "access_mode", return_value="local")):
+            bridge.lan_cache.update(at=0.0,port=None,urls=[])
+            self.assertEqual(endpoint(request),{"enabled":False,"shared":False,"mode":"local","addresses":[]})
             lookup.assert_not_called()
+        with (patch.object(bridge, "share_on", return_value=False),
+              patch.object(self.server, "access_mode", return_value="lan"),
+              patch("shared_worker.lan_addresses", return_value=["192.168.1.23"]),
+              patch("shared_worker.listening", return_value=True)):
+            bridge.lan_cache.update(at=0.0,port=None,urls=[])
+            self.assertEqual(endpoint(request),
+                {"enabled":True,"shared":False,"mode":"lan","addresses":["http://192.168.1.23:8090"]})
+
+    def test_local_mode_only_answers_this_machine(self):
+        import asyncio
+        server = self.server
+        keep=(server.listen_host, server.access["mode"], dict(server._own_addresses))
+        self.addCleanup(lambda: (setattr(server, "listen_host", keep[0]),
+                                 server.access.update(mode=keep[1]),
+                                 server._own_addresses.update(keep[2])))
+        server.listen_host="0.0.0.0"
+        async def call_next(request):
+            return "passed"
+        def probe(host):
+            request=SimpleNamespace(client=SimpleNamespace(host=host))
+            return asyncio.run(server.lan_gate(request, call_next))
+        server.access["mode"]="local"
+        server._own_addresses.update(set=set(),at=time.time())
+        server._own_addresses["set"]={"192.168.31.53"}
+        self.assertEqual(probe("127.0.0.1"),"passed")
+        self.assertEqual(probe("192.168.31.53"),"passed")
+        self.assertEqual(probe("192.168.31.99").status_code,403)
+        server.access["mode"]="lan"
+        self.assertEqual(probe("192.168.31.99"),"passed")
+        server.access["mode"]="lan-share"
+        self.assertEqual(probe("192.168.31.99"),"passed")
 
     def test_windows_lan_listing_uses_only_active_physical_adapters(self):
         import shared_worker

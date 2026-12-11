@@ -13,21 +13,29 @@ if not exist bin\bin\tela.exe (
   pause
   exit /b 1
 )
-if exist shared_worker.py (
-  set "LAN="
-  if /i "%~1"=="lan-share" (
-    "%PY%" -X utf8 shared_worker.py --open --lan-share
-  ) else if /i "%~1"=="lan" (
-    "%PY%" -X utf8 shared_worker.py --open --lan
-  ) else (
-    "%PY%" -X utf8 shared_worker.py --open
-  )
-) else (
-  start "" http://127.0.0.1:8080
-  if /i "%~1"=="lan" (
-    "%PY%" -X utf8 server.py --listen 0.0.0.0:8080
-  ) else (
-    "%PY%" -X utf8 server.py --listen 127.0.0.1:8080
-  )
+
+rem 无参数：打开菜单（启动 / 重启 / 关闭 / 打开网页 / 查看状态）
+if "%~1"=="" (
+  "%PY%" -X utf8 launcher.py menu
+  exit /b 0
 )
+
+rem 兼容旧用法：start.bat lan / lan-share / local 直接按该模式启动
+if /i "%~1"=="lan-share" (
+  "%PY%" -X utf8 launcher.py start --mode lan-share --open
+  goto :done
+)
+if /i "%~1"=="lan" (
+  "%PY%" -X utf8 launcher.py start --mode lan --open
+  goto :done
+)
+if /i "%~1"=="local" (
+  "%PY%" -X utf8 launcher.py start --mode local --open
+  goto :done
+)
+
+rem 其余参数透传：start / stop / restart / open / status
+"%PY%" -X utf8 launcher.py %*
+
+:done
 if errorlevel 1 pause

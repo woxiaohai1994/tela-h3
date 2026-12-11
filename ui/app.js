@@ -8,18 +8,18 @@ const esc = (x) =>
         c
       ],
   );
+// 图标精灵带版本号：浏览器缓存了旧文件时，新加的图标会显示成空白按钮。
+const SPRITE = "/ui/icons.svg?v=folder1";
 const icon = (n, cls = "") =>
-  `<svg class="icon ${cls}" aria-hidden="true"><use href="/ui/icons.svg#${n}"/></svg>`;
+  `<svg class="icon ${cls}" aria-hidden="true"><use href="${SPRITE}#${n}"/></svg>`;
 all("[data-i]").forEach((el) => (el.outerHTML = icon(el.dataset.i)));
 // 骰子与「电影 + 播放」都是手写 SVG：不用 emoji 或字体图标，各浏览器渲染一致。
 const DICE_SVG =
   '<svg class="diceIcon" viewBox="0 0 16 16" aria-hidden="true">' +
-  '<rect x="2.4" y="2.4" width="11.2" height="11.2" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.5"/>' +
-  '<circle cx="5.9" cy="5.9" r="1.15" fill="currentColor"/>' +
-  '<circle cx="10.1" cy="5.9" r="1.15" fill="currentColor"/>' +
-  '<circle cx="8" cy="8" r="1.15" fill="currentColor"/>' +
-  '<circle cx="5.9" cy="10.1" r="1.15" fill="currentColor"/>' +
-  '<circle cx="10.1" cy="10.1" r="1.15" fill="currentColor"/>' +
+  '<rect x="2.3" y="2.3" width="11.4" height="11.4" rx="2.9" fill="none" stroke="currentColor" stroke-width="1.4"/>' +
+  '<circle cx="5.5" cy="5.5" r="1.35" fill="currentColor"/>' +
+  '<circle cx="8" cy="8" r="1.35" fill="currentColor"/>' +
+  '<circle cx="10.5" cy="10.5" r="1.35" fill="currentColor"/>' +
   "</svg>";
 const FILM_PLAY_SVG =
   '<svg class="filmPlay" viewBox="0 0 24 24" aria-hidden="true">' +
@@ -31,6 +31,13 @@ const FILM_PLAY_SVG =
   '<rect x="18" y="11.05" width="1.7" height="1.9" rx="0.55" fill="currentColor"/>' +
   '<rect x="18" y="14.5" width="1.7" height="1.9" rx="0.55" fill="currentColor"/>' +
   '<path d="M10.4 8.9 16.2 12l-5.8 3.1z" fill="currentColor"/>' +
+  "</svg>";
+// 历史：表盘倒着走一圈，和「随机种子」的骰子区分开
+const HISTORY_SVG =
+  '<svg class="histIcon" viewBox="0 0 16 16" aria-hidden="true">' +
+  '<path d="M2.7 8a5.3 5.3 0 1 1 1.6 3.8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>' +
+  '<path d="M2.4 5.2v3.1h3.1" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' +
+  '<path d="M8 5.2V8.2l2.1 1.3" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>' +
   "</svg>";
 const btn = (act, label, title = "", cls = "") =>
   `<button data-do="${act}" title="${esc(title)}" class="${cls}">${label}</button>`;
@@ -135,6 +142,17 @@ let presets,
   assets = [],
   historyRows = [],
   tasks = [],
+  view = "works",
+  tags = { works: {}, assets: {} },
+  names = { works: {}, assets: {} },
+  nameTarget = null,
+  nameAnchor = null,
+  onlyTag = "",
+  assetKind = "",
+  assetLimit = 120,
+  assetKey = "",
+  tagTarget = null,
+  tagAnchor = null,
   taskPage = 0,
   shownTaskPage = 0,
   moreTasks = false,
@@ -165,8 +183,10 @@ const prompt = $("#prompt"),
   player = $("#player"),
   viewer = $("#viewer");
 const asset = (id) => assets.find((a) => a.id === id),
-  assetUrl = (a) =>
-    "/files/upload/" + encodeURIComponent(a.path.split(/[\\/]/).pop());
+  assetFile = (a) => a.path.split(/[\\/]/).pop(),
+  assetUrl = (a) => "/files/upload/" + encodeURIComponent(assetFile(a)),
+  // 视频素材的封面和成片封面走同一套 ffmpeg 抽帧，缩略图因此不再是一枚图标。
+  assetCover = (a) => "/files/cover/asset/" + encodeURIComponent(assetFile(a));
 const cover = (t) => "/files/cover/" + encodeURIComponent(t.result.name);
 const mode = () => (frameMode ? "fl2va" : refs.length ? "ref2va" : "t2v");
 const raw = displayPrompt;
@@ -181,6 +201,13 @@ const title = (p) =>
     .split(/\n/)[0]
     .trim()
     .slice(0, 100);
+// 自定义名字只覆盖界面显示，桌面上的文件名不动；搜索也走这两个函数。
+const workName = (t) => (t && names.works[t.id]) || title((t && t.params) || {});
+const assetName = (a) =>
+  (a && names.assets[a.id]) ||
+  String((a && a.name) || "").replace(/\.[^.]+$/, "") ||
+  (a && a.tag) ||
+  "";
 function sec(n) {
   const total = Math.max(n > 0 ? 1 : 0, Math.round(n || 0));
   const h = Math.floor(total / 3600), m = Math.floor(total / 60) % 60;
@@ -289,13 +316,13 @@ if (
   preferredColumns > 8
 )
   preferredColumns = 3;
-function columns() {
-  const grid = $("#grid"),
-    button = $("#columns");
+function columnsFor(grid, button) {
+  if (!grid || !button) return;
   const gap = parseFloat(getComputedStyle(grid).columnGap) || 16;
+  const width = grid.clientWidth || grid.parentElement?.clientWidth || 0;
   const limit = Math.max(
     1,
-    Math.min(8, Math.floor((grid.clientWidth + gap) / (184 + gap))),
+    Math.min(8, Math.floor((width + gap) / (184 + gap))),
   );
   const count = Math.min(limit, preferredColumns);
   grid.style.setProperty("--cols", count);
@@ -309,7 +336,7 @@ function columns() {
   button.title =
     "每行显示 " +
     count +
-    " 个视频" +
+    " 个" +
     (count < preferredColumns
       ? "（宽屏偏好 " + preferredColumns + " 个）"
       : "");
@@ -322,7 +349,13 @@ function columns() {
     icon("chevron-down", "chev");
   button.hidden = limit === 1;
 }
+// 创作、素材两个列表共用「每行几个」的偏好，各自按可用宽度收敛。
+function columns() {
+  columnsFor($("#grid"), $("#columns"));
+  columnsFor($("#assetGrid"), $("#assetColumns"));
+}
 new ResizeObserver(columns).observe($("#grid"));
+new ResizeObserver(columns).observe($("#assetGrid"));
 window.addEventListener("resize", columns);
 new ResizeObserver(() =>
   document.documentElement.style.setProperty(
@@ -336,7 +369,14 @@ function visible() {
     (t) =>
       (!onlyStars || favorites.has(t.id)) &&
       (!$("#filter").value || t.mode === $("#filter").value) &&
-      [raw(t.params), t.params.seed, t.result.name]
+      (!onlyTag || tagList("works", t.id).includes(onlyTag)) &&
+      [
+        raw(t.params),
+        t.params.seed,
+        t.result.name,
+        names.works[t.id] || "",
+        tagList("works", t.id).join(" "),
+      ]
         .join(" ")
         .toLowerCase()
         .includes(q),
@@ -352,17 +392,52 @@ function stopHover() {
     hoverVideo = null;
   }
 }
+// 作品卡片和素材卡片共用这一套悬停预览：静音、只播一次、跟着「悬停预览」设置走。
+// 素材只是换了个摆放位置，播放行为和作品完全一致。
+function bindHover(selector, source, inDialog = false) {
+  all(selector).forEach((el) => {
+    el.onpointerenter = (ev) => {
+      if (
+        !prefs.hover ||
+        ev.pointerType === "touch" ||
+        viewer.open ||
+        (!inDialog && drawer)
+      )
+        return;
+      stopHover();
+      hoverTimer = setTimeout(() => {
+        const media = source(el);
+        if (!media) return;
+        const v = document.createElement("video");
+        hoverVideo = v;
+        v.muted = true;
+        v.playsInline = true;
+        v.src = media.url;
+        if (media.poster) v.poster = media.poster;
+        el.append(v);
+        v.onended = () => {
+          if (hoverVideo === v) stopHover();
+        };
+        v.play().catch(() => {});
+      }, 400);
+    };
+    el.onpointerleave = stopHover;
+  });
+}
 function card(t) {
-  return `<article class="card">
-    <button class="cover" data-open="${t.id}" aria-label="播放 ${esc(title(t.params))}"><img loading="lazy" src="${cover(t)}" alt="视频封面"><span class="badge">${clock(t.params.duration_us?t.params.duration_us/1e6:(t.params.total_frames || t.params.frames) / 24)}</span></button>
+  const label = workName(t);
+  return `<article class="card" data-card="${esc(t.id)}">
+    <button class="cover" data-open="${t.id}" aria-label="播放 ${esc(label)}"><img loading="lazy" src="${cover(t)}" alt="视频封面"><span class="badge">${clock(t.params.duration_us?t.params.duration_us/1e6:(t.params.total_frames || t.params.frames) / 24)}</span></button>
     <div class="quick">
+      ${btn("citeWork", icon("at-sign"), "引用为素材，写入提示词", "cite")}
       <button data-do="extendVideo" title="编辑视频" aria-label="编辑视频">${icon("video-edit")}</button>
       ${btn("star", icon("heart"), "收藏", favorites.has(t.id) ? "starred" : "")}
       ${ib("reuse", "copy", "复用参数")}
       <a download href="${t.result.url}" title="下载视频" aria-label="下载视频">${icon("download")}</a>
       ${ib("removeWork", "trash-2", "移入回收站")}
     </div>
-    <span class="caption" title="${esc(raw(t.params))}">${esc(title(t.params))}</span>
+    <span class="caption" title="${esc(label)}">${esc(label)}</span>
+    ${tagChips("works", t.id)}
   </article>`;
 }
 function gpuWait(g) {
@@ -407,6 +482,8 @@ function paintIdleGpu() {
 function status(t) {
   if (t.status === "queued") {
     const own = t.params.parts ? " · 共 "+t.params.parts.length+" 段" : t.forecast ? "<br><small>生成" + (t.forecast.rough ? "粗估 " : "约 ") + sec(t.forecast.mid) + "</small>" : "";
+    // 队首的排队任务：插队后显示「下一个生成」，和后面的任务区分开。
+    const head = t.queue_rank === 0 ? "下一个生成" : "等待生成";
     if (paused) return "队列暂停" + own;
     const now = Date.now() / 1000;
     if (t.params.idle_minutes) {
@@ -443,7 +520,7 @@ function status(t) {
     const waits = ahead.map((x) =>
       x.status === "running" ? remaining(x) : x.forecast?.mid,
     );
-    if (!ahead.length || waits.some((x) => x == null)) return "等待生成" + own;
+    if (!ahead.length || waits.some((x) => x == null)) return head + own;
     const wait = waits.reduce((a, b) => a + b, 0);
     const duration = t.forecast?.mid;
     const finish = duration
@@ -453,7 +530,7 @@ function status(t) {
           minute: "2-digit",
         })
       : "";
-    return `等待生成${own}<br><small>预计排队 ${sec(wait)}${finish ? " · 约 " + finish + " 完成" : ""}</small>`;
+    return `${head}${own}<br><small>预计排队 ${sec(wait)}${finish ? " · 约 " + finish + " 完成" : ""}</small>`;
   }
   const g = t.prog,
     r = g.eta;
@@ -464,45 +541,44 @@ function status(t) {
   return `${esc(g.stage_cn || "生成中")} ${g.steps ? g.step + "/" + g.steps + " 步 " : ""}${Math.min(99, Math.round(g.pct))}%<div class="track"><b style="width:${g.pct}%"></b></div><small>已用 ${sec(t.elapsed)} · ${r ? (g.sampling_only ? "采样还需约 " : "预计剩余 ") + sec(r) : "正在估算"}</small>`;
 }
 let gridKey = "";
+// 生成中 / 排队中的卡片自带操作：取消会还原当时的参数和内容，删除只取消任务。
+function jobCard(t) {
+  const a = asset(ids(t.params)[0]);
+  // 已经在队首的任务不用再插队。
+  const canJump = t.status === "queued" && t.queue_rank !== 0;
+  return `<article class="card" data-task="${esc(t.id)}">
+    <div class="jobMedia">
+      <button class="cover job" data-do="queue" aria-label="打开任务列表">${a?.kind === "image" ? `<img class="busyArt" src="${assetUrl(a)}" alt="">` : ""}<div class="jobText" id="job${t.id}"></div></button>
+      <div class="jobActions">
+        ${canJump ? btn("jump", "插队", "移到队首，当前任务结束后立刻开始") : ""}
+        ${btn("cancelRestore", "取消", "取消任务，并把当时的参数和内容还原到编辑区")}
+        ${btn("cancelDrop", "删除", "取消任务，不还原内容", "danger")}
+      </div>
+    </div>
+    <span class="caption">${esc(title(t.params))}</span>
+  </article>`;
+}
 function gallery(force = false) {
   const jobs = active().reverse(),
     items = visible().slice(0, limit),
-    key = [...jobs, ...items].map((t) => t.id + t.status).join(",");
+    key =
+      [...jobs, ...items]
+        .map((t) => t.id + t.status + (t.queue_rank ?? ""))
+        .join(",") +
+      "|" +
+      JSON.stringify(tags.works) +
+      onlyTag;
   if (force || key !== gridKey) {
     stopHover();
     gridKey = key;
     $("#grid").innerHTML =
-      jobs
-        .map((t) => {
-          const a = asset(ids(t.params)[0]);
-          return `<article class="card"><button class="cover job" data-do="queue">${a?.kind === "image" ? `<img class="busyArt" src="${assetUrl(a)}" alt="">` : ""}<div class="jobText" id="job${t.id}"></div></button><span class="caption">${esc(title(t.params))}</span></article>`;
-        })
-        .join("") + items.map(card).join("") ||
+      jobs.map(jobCard).join("") + items.map(card).join("") ||
       '<div class="empty">这里将展示你的作品<br>在下方输入提示词，或添加参考素材开始创作</div>';
     reveal($("#grid"), 7);
-    $("#more").hidden = items.length >= visible().length;
-    all("[data-open]").forEach((el) => {
-      el.onpointerenter = (ev) => {
-        if (!prefs.hover || ev.pointerType === "touch" || viewer.open || drawer)
-          return;
-        stopHover();
-        hoverTimer = setTimeout(() => {
-          const t = historyRows.find((x) => x.id === el.dataset.open);
-          if (!t) return;
-          const v = document.createElement("video");
-          hoverVideo = v;
-          v.muted = true;
-          v.playsInline = true;
-          v.src = t.result.url;
-          v.poster = cover(t);
-          el.append(v);
-          v.onended = () => {
-            if (hoverVideo === v) stopHover();
-          };
-          v.play().catch(() => {});
-        }, 400);
-      };
-      el.onpointerleave = stopHover;
+    if (view === "works") $("#more").hidden = items.length >= visible().length;
+    bindHover("[data-open]", (el) => {
+      const t = historyRows.find((x) => x.id === el.dataset.open);
+      return t ? { url: t.result.url, poster: cover(t) } : null;
     });
   }
   jobs.forEach((t) => ($("#job" + t.id).innerHTML = status(t)));
@@ -511,6 +587,488 @@ function gallery(force = false) {
   timing();
 }
 $("#search").oninput = $("#filter").onchange = () => gallery(true);
+$("#assetSearch").oninput = $("#assetFilter").onchange = () => assetGallery(true);
+
+// ================================================================ 标签
+// 作品与素材共用一套标签：标签存在本机 config/tags.json，按 id 关联。
+function tagList(scope, id) {
+  const list = tags?.[scope]?.[id];
+  return Array.isArray(list) ? list : [];
+}
+function tagChips(scope, id) {
+  const list = tagList(scope, id);
+  if (!list.length) return "";
+  return `<div class="cardTags">${list
+    .slice(0, 4)
+    .map(
+      (t) =>
+        `<button type="button" class="tagChip" data-tag="${esc(t)}" data-tag-scope="${scope}">${esc(t)}</button>`,
+    )
+    .join("")}${list.length > 4 ? `<em>+${list.length - 4}</em>` : ""}</div>`;
+}
+function allTags(scope) {
+  const counts = new Map();
+  for (const list of Object.values(tags?.[scope] || {}))
+    for (const t of list) counts.set(t, (counts.get(t) || 0) + 1);
+  return [...counts].sort(
+    (a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "zh"),
+  );
+}
+function tagBar() {
+  const bar = $("#tagBar");
+  const scope = view === "assets" ? "assets" : "works";
+  const list = allTags(scope);
+  bar.hidden = !list.length;
+  if (!list.length) {
+    bar.innerHTML = "";
+    return;
+  }
+  bar.innerHTML =
+    `<span class="tagBarLabel">${icon("tag")}标签</span>` +
+    list
+      .map(
+        ([t, n]) =>
+          `<button type="button" class="tagChip${onlyTag === t ? " on" : ""}" data-tag="${esc(t)}" data-tag-scope="${scope}" aria-pressed="${onlyTag === t}">${esc(t)}<em>${n}</em></button>`,
+      )
+      .join("") +
+    (onlyTag
+      ? `<button type="button" class="tagClear" data-tag="" data-tag-scope="${scope}">清除筛选</button>`
+      : "");
+}
+
+// ================================================================ 素材列表
+// 素材库不再是侧边抽屉，而是和作品一样的画廊；抽屉只留给「选素材」的场景。
+const assetFilters = [
+  ["", "全部类型"],
+  ["image", "图片"],
+  ["video", "视频"],
+  ["audio", "音频"],
+];
+function visibleAssets() {
+  const q = $("#assetSearch").value.toLowerCase().trim();
+  return assets
+    .filter((a) => !assetKind || a.kind === assetKind)
+    .filter((a) => !onlyTag || tagList("assets", a.id).includes(onlyTag))
+    .filter(
+      (a) =>
+        !q ||
+        [a.name, names.assets[a.id] || "", a.tag, ...tagList("assets", a.id)]
+          .join(" ")
+          .toLowerCase()
+          .includes(q),
+    )
+    .slice()
+    .reverse();
+}
+function assetCard(a) {
+  const name = assetName(a);
+  const used = referenceTags(refs).has(a.id);
+  return `<article class="card assetCard" data-asset="${esc(a.id)}">
+    <button class="cover${used ? " cited" : ""}" data-preview-asset="${esc(a.id)}" data-preview-label="${esc(name)}" aria-label="预览 ${esc(name)}">${
+      // 缩略图直接用创作栏那一套：图片原图、视频抽帧封面、音频音量图标。
+      thumb(a)
+    }<span class="badge kindOnly" title="${esc(a.tag.slice(1))}">${kindIcon(a.kind, "kindIcon")}</span></button>
+    <div class="quick">
+      ${btn("citeAsset", icon("at-sign"), used ? "已在提示词中，再引用一次" : "引用到提示词", "cite")}
+      <a download href="${assetUrl(a)}" title="下载素材" aria-label="下载素材">${icon("download")}</a>
+      ${ib("deleteAsset", "trash-2", "移入回收站")}
+    </div>
+    <span class="caption" title="${esc(a.name)}">${esc(name)}</span>
+    ${tagChips("assets", a.id)}
+  </article>`;
+}
+function assetGallery(force = false) {
+  if (view !== "assets") return;
+  const items = visibleAssets();
+  const key = [
+    items.map((a) => a.id + a.mtime).join(","),
+    JSON.stringify(tags.assets),
+    JSON.stringify(names.assets),
+    onlyTag,
+    assetKind,
+    $("#assetSearch").value,
+    frameMode ? [first, last].join(",") : refs.join(","),
+  ].join("|");
+  if (!force && key === assetKey) return;
+  assetKey = key;
+  $("#assetGrid").innerHTML =
+    items
+      .slice(0, assetLimit)
+      .map(assetCard)
+      .join("") ||
+    '<div class="empty">这里还没有素材<br>点上方上传，或把文件拖进来</div>';
+  reveal($("#assetGrid"), 7);
+  bindHover("#assetGrid [data-preview-asset]", (el) => {
+    const a = asset(el.dataset.previewAsset);
+    return a?.kind === "video" ? { url: assetUrl(a), poster: assetCover(a) } : null;
+  });
+  $("#more").hidden = items.length <= assetLimit;
+}
+function refreshView(force = true) {
+  if (view === "assets") assetGallery(force);
+  else gallery(force);
+}
+function showView(next) {
+  view = next === "assets" ? "assets" : "works";
+  const onAssets = view === "assets";
+  stopHover();
+  closeDrawer();
+  popup();
+  closeTagEditor();
+  if (selecting) {
+    selecting = false;
+    selectedWorks.clear();
+  }
+  onlyTag = "";
+  $("#worksBar").hidden = onAssets;
+  $("#assetBar").hidden = !onAssets;
+  $("#grid").hidden = onAssets;
+  $("#assetGrid").hidden = !onAssets;
+  $("#selectionBar").hidden = true;
+  all("[data-do=navWorks],[data-do=navAssets]").forEach((b) =>
+    b.classList.toggle("active", b.dataset.do === (onAssets ? "navAssets" : "navWorks")),
+  );
+  $("#galleryScroll").scrollTo(0, 0);
+  columns();
+  tagBar();
+  refreshView(true);
+}
+function filterByTag(scope, name) {
+  const target = scope === "assets" ? "assets" : "works";
+  if (view !== target) showView(target);
+  onlyTag = onlyTag === name ? "" : name;
+  tagBar();
+  refreshView(true);
+  $("#galleryScroll").scrollTo(0, 0);
+}
+
+// ---------------------------- 标签编辑浮层
+const tagEditor = document.createElement("div");
+tagEditor.id = "tagEditor";
+tagEditor.setAttribute("popover", "manual");
+tagEditor.setAttribute("role", "dialog");
+tagEditor.setAttribute("aria-label", "编辑标签");
+document.body.append(tagEditor);
+function closeTagEditor() {
+  tagAnchor?.setAttribute("aria-expanded", "false");
+  tagAnchor = null;
+  tagTarget = null;
+  tagEditor.innerHTML = "";
+  if (tagEditor.matches(":popover-open")) tagEditor.hidePopover();
+}
+function tagSubject() {
+  if (!tagTarget) return "";
+  if (tagTarget.scope === "assets") return assetName(asset(tagTarget.id));
+  const row = historyRows.find((t) => t.id === tagTarget.id);
+  return row ? workName(row) : "";
+}
+// 弹窗打开时页面其余部分都是 inert 的，浮层必须挂进当前弹窗，否则输入框点不动。
+function hostPopover(el) {
+  const dialog = all("dialog[open]").at(-1);
+  if (dialog) {
+    if (!dialog.contains(el)) dialog.append(el);
+  } else if (el.parentNode !== document.body) document.body.append(el);
+}
+function paintTagEditor() {
+  if (!tagTarget) return;
+  hostPopover(tagEditor);
+  const { scope, id } = tagTarget;
+  const list = tagList(scope, id);
+  const suggest = allTags(scope)
+    .filter(([t]) => !list.includes(t))
+    .slice(0, 8);
+  tagEditor.innerHTML = `
+    <div class="tagEditorHead"><strong>标签</strong><small>${esc(tagSubject().slice(0, 28))}</small><button type="button" data-tag-close aria-label="关闭">${icon("x")}</button></div>
+    <div class="tagEditorList">${
+      list
+        .map(
+          (t) =>
+            `<button type="button" class="tagChip on" data-tag-remove="${esc(t)}" title="移除「${esc(t)}」">${esc(t)}${icon("x")}</button>`,
+        )
+        .join("") ||
+      '<small class="tagEmpty">还没有标签，输入后回车添加</small>'
+    }</div>
+    <div class="tagEditorInput"><input id="tagField" maxlength="16" placeholder="标签名，回车添加" spellcheck="false" autocomplete="off"><button type="button" class="primary" data-tag-add="">添加</button></div>
+    ${suggest.length ? `<div class="tagSuggest"><small>已有标签</small>${suggest.map(([t]) => `<button type="button" class="tagChip" data-tag-add="${esc(t)}">${esc(t)}</button>`).join("")}</div>` : ""}
+    <p class="tagHint">标签只存在本机，顶部标签条和搜索框都能直接筛。</p>`;
+  positionTagEditor();
+  if (!tagEditor.matches(":popover-open")) tagEditor.showPopover();
+  tagEditor.querySelector("#tagField")?.focus({ preventScroll: true });
+}
+function positionTagEditor() {
+  if (!tagAnchor) return;
+  const r = tagAnchor.getBoundingClientRect();
+  const w = Math.min(304, innerWidth - 24);
+  tagEditor.style.width = w + "px";
+  const h = tagEditor.offsetHeight || 214;
+  const left = Math.max(
+    12,
+    Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2),
+  );
+  const below = r.bottom + 8;
+  tagEditor.style.left = left + "px";
+  tagEditor.style.top =
+    (below + h > innerHeight - 12 ? Math.max(12, r.top - h - 8) : below) + "px";
+}
+function openTagEditor(scope, id, anchor) {
+  if (!id) return;
+  closeList();
+  popup();
+  tagTarget = { scope, id };
+  tagAnchor = anchor || null;
+  anchor?.setAttribute("aria-expanded", "true");
+  paintTagEditor();
+}
+async function writeTags(list) {
+  if (!tagTarget) return;
+  const { scope, id } = tagTarget;
+  tags = await api("tags", { scope, id, tags: list });
+  gridKey = "";
+  assetKey = "";
+  paintTagEditor();
+  tagBar();
+  refreshWorkMeta();
+  refreshView(true);
+}
+async function addTag(name) {
+  if (!tagTarget) return;
+  // 一次可以贴一串：空格、逗号、顿号都当分隔，顺手去掉开头的 #。
+  const incoming = String(name || "")
+    .split(/[,，、;；\s]+/)
+    .map((t) => t.replace(/^#/, "").slice(0, 16))
+    .filter(Boolean);
+  if (!incoming.length) return;
+  const list = [...tagList(tagTarget.scope, tagTarget.id)];
+  for (const t of incoming) if (!list.includes(t)) list.push(t);
+  if (list.length === tagList(tagTarget.scope, tagTarget.id).length) return;
+  if (list.length > 12) throw Error("每条最多 12 个标签");
+  await writeTags(list);
+}
+function removeTag(name) {
+  if (!tagTarget) return;
+  return writeTags(tagList(tagTarget.scope, tagTarget.id).filter((t) => t !== name));
+}
+tagEditor.addEventListener("click", (e) => {
+  const el = e.target.closest("button");
+  if (!el) return;
+  if (el.dataset.tagClose !== undefined) return closeTagEditor();
+  if (el.dataset.tagRemove) return removeTag(el.dataset.tagRemove);
+  if (el.dataset.tagAdd !== undefined)
+    return addTag(el.dataset.tagAdd || $("#tagField")?.value);
+});
+tagEditor.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    return closeTagEditor();
+  }
+  if (e.key === "Enter" && e.target.id === "tagField") {
+    e.preventDefault();
+    const value = e.target.value;
+    e.target.value = "";
+    addTag(value);
+  }
+});
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (!tagTarget || tagEditor.contains(e.target)) return;
+    if (e.target.closest("[data-do=tagWork],[data-do=tagAsset]")) return;
+    closeTagEditor();
+  },
+  true,
+);
+
+// ================================================================ 改名
+// 只改显示用的名字：磁盘上的文件名不动，下载、引用、回收站都不受影响。
+const nameEditor = document.createElement("div");
+nameEditor.id = "nameEditor";
+nameEditor.setAttribute("popover", "manual");
+nameEditor.setAttribute("role", "dialog");
+nameEditor.setAttribute("aria-label", "重命名");
+document.body.append(nameEditor);
+function nameDefault(scope, id) {
+  if (scope === "assets") return String(asset(id)?.name || "").replace(/\.[^.]+$/, "");
+  const row = historyRows.find((t) => t.id === id);
+  return row ? title(row.params) : "";
+}
+function closeNameEditor() {
+  nameAnchor?.setAttribute("aria-expanded", "false");
+  nameAnchor = null;
+  nameTarget = null;
+  nameEditor.innerHTML = "";
+  if (nameEditor.matches(":popover-open")) nameEditor.hidePopover();
+}
+function positionNameEditor() {
+  if (!nameAnchor) return;
+  const r = nameAnchor.getBoundingClientRect();
+  const w = Math.min(304, innerWidth - 24);
+  nameEditor.style.width = w + "px";
+  const h = nameEditor.offsetHeight || 168;
+  nameEditor.style.left =
+    Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2)) +
+    "px";
+  const below = r.bottom + 8;
+  nameEditor.style.top =
+    (below + h > innerHeight - 12 ? Math.max(12, r.top - h - 8) : below) + "px";
+}
+function paintNameEditor() {
+  if (!nameTarget) return;
+  hostPopover(nameEditor);
+  const { scope, id } = nameTarget;
+  const current = names[scope]?.[id] || "";
+  const fallback = nameDefault(scope, id);
+  nameEditor.innerHTML = `
+    <div class="tagEditorHead"><strong>重命名</strong><small>${scope === "assets" ? "素材" : "作品"}</small><button type="button" data-name-close aria-label="关闭">${icon("x")}</button></div>
+    <div class="tagEditorInput"><input id="nameField" maxlength="40" placeholder="${esc(fallback)}" value="${esc(current)}" spellcheck="false" autocomplete="off"><button type="button" class="primary" data-name-save="">保存</button></div>
+    ${current ? '<div class="nameFoot"><button type="button" class="link" data-name-reset="">恢复默认名字</button></div>' : ""}
+    <p class="tagHint">默认：${esc(fallback.slice(0, 24))}${fallback.length > 24 ? "…" : ""}　搜索框能直接搜名字</p>`;
+  positionNameEditor();
+  if (!nameEditor.matches(":popover-open")) nameEditor.showPopover();
+  const field = nameEditor.querySelector("#nameField");
+  field?.focus({ preventScroll: true });
+  field?.select();
+}
+function openNameEditor(scope, id, anchor) {
+  if (!id) return;
+  closeList();
+  popup();
+  closeTagEditor();
+  nameTarget = { scope, id };
+  nameAnchor = anchor || null;
+  anchor?.setAttribute("aria-expanded", "true");
+  paintNameEditor();
+}
+async function saveName(value) {
+  if (!nameTarget) return;
+  const { scope, id } = nameTarget;
+  const text = String(value || "")
+    .split(/\s+/)
+    .filter(Boolean)
+    .join(" ")
+    .slice(0, 40);
+  const fallback = nameDefault(scope, id);
+  names = await api("names", { scope, id, name: text === fallback ? "" : text });
+  gridKey = "";
+  assetKey = "";
+  closeNameEditor();
+  refreshView(true);
+  refreshWorkMeta();
+  if (drawer === "assets") drawDrawer();
+  if (lightbox.open) {
+    const next = text || fallback;
+    previewItems = previewItems.map((p) =>
+      scope === "assets" && p.a.id === id ? { ...p, label: next } : p,
+    );
+    renderPreview();
+  }
+  toast(text && text !== fallback ? "已改名为 " + text : "已恢复默认名字");
+}
+nameEditor.addEventListener("click", (e) => {
+  const el = e.target.closest("button");
+  if (!el) return;
+  if (el.dataset.nameClose !== undefined) return closeNameEditor();
+  if (el.dataset.nameReset !== undefined) return saveName("");
+  if (el.dataset.nameSave !== undefined)
+    return saveName($("#nameField")?.value ?? "");
+});
+nameEditor.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    e.preventDefault();
+    return closeNameEditor();
+  }
+  if (e.key === "Enter" && e.target.id === "nameField") {
+    e.preventDefault();
+    saveName(e.target.value);
+  }
+});
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (!nameTarget || nameEditor.contains(e.target)) return;
+    if (e.target.closest("[data-do=renameWork],[data-do=renameAsset],[data-rename]"))
+      return;
+    closeNameEditor();
+  },
+  true,
+);
+
+// ================================================================ 引用
+// 悬停「引用」= 把这份素材写进提示词；成片会先登记成素材再引用。
+function citeIntoPrompt(id) {
+  const a = asset(id);
+  if (!a) throw Error("素材已不存在");
+  if (frameMode) {
+    if (a.kind !== "image") throw Error("首尾帧只接受图片，请切回参考生视频再引用");
+    let where = "尾帧";
+    if (!first) {
+      first = id;
+      where = "首帧";
+    } else if (!last) {
+      last = id;
+    } else {
+      last = id;
+    }
+    slot = "";
+    controls();
+    if (view === "assets") assetGallery(true);
+    return toast("已填入" + where);
+  }
+  insertReference(id);
+  unfoldComposer();
+  if (view === "assets") assetGallery(true);
+  toast("已引用 " + (referenceTags(refs).get(id) || a.tag) + " 到提示词");
+}
+async function citeWork(t) {
+  if (!t) return;
+  if (frameMode) throw Error("首尾帧只接受图片，引用成片请先切回参考生视频");
+  const r = await api("assets/from-work", { id: t.id });
+  syncAssetList(r.all);
+  assetKey = "";
+  controls();
+  if (view === "assets") {
+    assetGallery(true);
+    tagBar();
+  }
+  citeIntoPrompt(r.asset.id);
+}
+async function uploadToLibrary(files) {
+  const made = await upload(files, false);
+  if (made?.length) {
+    assetKey = "";
+    if (view === "assets") assetGallery(true);
+    toast("已上传 " + made.length + " 份素材");
+  }
+  return made;
+}
+async function removeAsset(id) {
+  if (!id) return;
+  if (active().some((x) => ids(x.params).includes(id)))
+    throw Error("任务正在使用这份素材");
+  const before = { text: prompt.value, refs: [...refs], first, last };
+  const file =
+    asset(id)?.path.replaceAll(String.fromCharCode(92), "/").split("/").pop() ||
+    "";
+  const result = await api("assets/" + encodeURIComponent(id), null, "DELETE");
+  syncAssetList(result.all);
+  const after = JSON.stringify([prompt.value, refs, first, last]);
+  controls();
+  drawDrawer();
+  assetKey = "";
+  if (view === "assets") assetGallery(true);
+  tagBar();
+  toast("素材已移入回收站", async () => {
+    await changeAsset(file, "restore");
+    if (after === JSON.stringify([prompt.value, refs, first, last])) {
+      refs = before.refs;
+      first = before.first;
+      last = before.last;
+      prompt.value = before.text;
+      controls();
+      if (drawer === "assets") drawDrawer();
+      if (view === "assets") assetGallery(true);
+    }
+  });
+}
 
 function draft() {
   sessionStorage.setItem(
@@ -530,6 +1088,8 @@ function resizePrompt() {
   updateReferenceMarkers();
   prompt.classList.toggle("empty", !prompt.value);
   prompt.classList.toggle("large", expanded);
+  const clear = $(".promptClear");
+  if (clear) clear.disabled = !prompt.value;
   const toggle = $("[data-do=expand]");
   if (toggle.getAttribute("aria-expanded") === String(expanded)) return;
   toggle.setAttribute("aria-expanded", String(expanded));
@@ -565,9 +1125,9 @@ function tile(id, label, action) {
   const a = asset(id);
   return `<button type="button" class="tile ${a ? "filled" : ""}" aria-label="${esc(label || "添加素材")}" data-do="${action}" data-id="${id || ""}" title="${esc(a ? "" : label)}">${a ? thumb(a) : icon("plus")}${label ? `<span>${esc(label)}</span>` : ""}</button>`;
 }
-function referenceTiles(selected, tags, action = "remove") {
+function referenceTiles(selected, tags, action = "remove", addAction = "assets") {
   return selected.map((id) => tile(id, referenceName(tags.get(id)), action)).join("") +
-    tile(null, "", "assets");
+    tile(null, "", addAction);
 }
 const modelNames={int4:"INT4 · W4A8",nvfp4:"NVFP4",int8:"INT8"};
 function modelKey(){return mode()==="ref2va"?"ref2va":"fl2va"}
@@ -651,7 +1211,7 @@ function controls() {
     ? tile(first, "首帧", "first") +
       ib("swap", "arrow-left-right", "交换首尾帧") +
       tile(last, "尾帧", "last")
-    : referenceTiles(refs, referenceTags(refs));
+    : referenceTiles(refs, referenceTags(refs), "remove", "sources");
   $("#mode").innerHTML = chip(
     frameMode ? "keyframes" : "reference",
     frameMode ? "首尾帧" : "全能参考",
@@ -676,6 +1236,7 @@ function controls() {
     icon("chevron-down", "chev");
   $("#plan").classList.toggle("on", schedule !== "now");
   paintGenerate();
+  paintSeedBar();
   $("#generate").disabled = busy || uploading || sizePending;
   resizePrompt();
   timing();
@@ -857,14 +1418,23 @@ function timePanel() {
   const idx = nearestStop(cfg.frames);
   cfg.frames = stops[idx]; // 数字与滑杆用同一个值，不再各说各话
   const text = secondsLabel(cfg.frames),
-    tick = [stops[0], stops[12], stops[23], stops.at(-1)];
+    // 刻度按「档位下标」定位，不再用 space-between 平均分：
+    // 0 / 12 / 23 / 35 在 36 档上并不等距，均分会和滑块对不上。
+    tick = [0, 12, 23, stops.length - 1],
+    last = stops.length - 1,
+    // 滑块圆心离两端各 8.5px：用「百分比 + 像素补偿」表示，避免 calc 里做乘法
+    // （Chrome 不支持 calc 的 * /，写了会整条 left 失效，刻度就退回均分）。
+    at = (i) => {
+      const p = i / last;
+      return `left:calc(${(100 * p).toFixed(3)}% + ${(8.5 - 17 * p).toFixed(2)}px)`;
+    };
   return (
     `<div class="pRow"><span class="pKey">时长</span><div class="pVal">` +
     `<div class="durStepper"><button type="button" data-duration-step="-1" title="缩短" aria-label="缩短">−</button>` +
     `<output id="seconds">${text}</output>` +
     `<button type="button" data-duration-step="1" title="延长" aria-label="延长">＋</button></div></div></div>` +
-    `<div class="pRangeWrap"><input class="pRange" type="range" id="durationSlider" min="0" max="${stops.length - 1}" step="1" value="${idx}" aria-label="视频时长" aria-valuetext="${text}">` +
-    `<div class="pTicks">${tick.map((n) => `<button type="button" data-seconds="${n}">${secondsLabel(n)}</button>`).join("")}</div></div>`
+    `<div class="pRangeWrap"><input class="pRange" type="range" id="durationSlider" min="0" max="${last}" step="1" value="${idx}" aria-label="视频时长" aria-valuetext="${text}">` +
+    `<div class="pTicks">${tick.map((i) => `<button type="button" data-seconds="${stops[i]}" style="${at(i)}">${secondsLabel(stops[i])}</button>`).join("")}</div></div>`
   );
 }
 // 旧配置可能存着不在网格上的帧数（例如 5 秒的 120 帧），吸附到最近档位，
@@ -989,11 +1559,102 @@ function batchStep(delta) {
   timing();
   save("config", cfg);
 }
+
+// ---- 种子：提示词区的一枚开关 + 最近用过的种子 ----
+// 每次任务提交后服务端都会把实际用的种子写进 params.seed，
+// 所以「最近种子」直接取历史作品即可，不需要另存一份。
+function seedHistoryRows(limit = 12) {
+  const seen = new Set(),
+    rows = [];
+  for (const t of [...tasks, ...historyRows]) {
+    const seed = t?.params?.seed;
+    if (!(seed >= 0) || seen.has(seed)) continue;
+    if (!t.result?.url && !t.output_available) continue;
+    seen.add(seed);
+    rows.push(t);
+    if (rows.length >= limit) break;
+  }
+  return rows;
+}
+function seedHistoryPanel() {
+  const rows = seedHistoryRows();
+  if (!rows.length)
+    return `<p class="seedEmpty">还没有生成过的种子。生成几条后，这里会按时间列出每一版用的种子，点一下就能锁定它再试。</p>`;
+  return (
+    `<div class="seedList">` +
+    rows
+      .map((t) => {
+        const seed = t.params.seed,
+          on = seedModeValue() === "fixed" && String(cfg.seed) === String(seed);
+        return (
+          `<button type="button" class="seedItem${on ? " on" : ""}" data-seed-use="${seed}">` +
+          (t.result?.url ? `<img src="${cover(t)}" alt="" loading="lazy">` : "") +
+          `<span class="seedText"><b>种子 ${esc(seed)}</b><small>${esc(title(t.params) || "未记录提示词")}</small></span>` +
+          `<span class="seedWhen">${esc(date(t.created).replace(/^\d{4}\//, "").slice(0, 11))}</span>` +
+          `</button>`
+        );
+      })
+      .join("") +
+    `</div>`
+  );
+}
+function pinSeed(seed) {
+  cfg.seed = String(seed);
+  cfg.seedMode = "fixed";
+  save("config", cfg);
+  controls();
+  if (pop) popup();
+  toast("已锁定种子 " + seed + " · 提示词不变再生成一次就能复现这一版");
+}
+function seedToggle() {
+  if (seedModeValue() === "fixed") {
+    cfg.seedMode = "random";
+    save("config", cfg);
+    controls();
+    toast("已切回随机种子");
+    return;
+  }
+  // 切到固定时优先接住「最近一版实际用过的种子」，直接可复现。
+  const recent = seedHistoryRows(1)[0]?.params.seed;
+  cfg.seed = String(recent ?? newSeed());
+  cfg.seedMode = "fixed";
+  save("config", cfg);
+  controls();
+  toast(
+    recent == null
+      ? "已锁定种子 " + cfg.seed
+      : "已锁定最近一版的种子 " + cfg.seed,
+  );
+}
+function paintSeedBar() {
+  const toggle = $("#seedToggle");
+  if (!toggle) return;
+  const fixed = seedModeValue() === "fixed";
+  const n = seedHistoryRows(99).length;
+  const key = [fixed, cfg.seed, n].join("|");
+  if (key === paintSeedBar.key) return;
+  paintSeedBar.key = key;
+  // 文案固定成同样长度，切换模式时按钮宽度不变，布局不跳
+  toggle.innerHTML = DICE_SVG + `<span>${fixed ? "固定种子" : "随机种子"}</span>`;
+  toggle.classList.toggle("on", fixed);
+  toggle.title = fixed
+    ? "固定种子 " + (cfg.seed || "") + " · 点一下切回随机"
+    : "每次生成都是随机种子 · 点一下锁定最近一版的种子";
+  toggle.setAttribute("aria-pressed", String(fixed));
+  const history = $("#seedHistory");
+  if (history) {
+    history.innerHTML = HISTORY_SVG + `<span>最近种子</span>`;
+    history.title = n
+      ? "从最近 " + n + " 个种子中挑一个来复现"
+      : "生成作品后可以在这里挑种子";
+  }
+}
 function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
   if (name) $("#toast").hidden = true;
   const box = $("#popup"),
     top = keep ? box.scrollTop : 0;
   const previous = pop;
+  sourceHide();
   popupAnchor?.setAttribute("aria-expanded", "false");
   pop = name;
   popupAnchor = name ? anchor : null;
@@ -1024,23 +1685,44 @@ function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
       duration: 215,
       easing: "cubic-bezier(.2,.8,.2,1)",
     });
-  box.className = ["mode", "mention"].includes(name) ? "compact" : name ? "paramsPanel" : "";
+  box.className =
+    name === "mention"
+      ? "compact mentionPanel"
+      : name === "mode"
+        ? "compact"
+        : name === "seeds"
+          ? "seedsPanel"
+          : name
+            ? "paramsPanel"
+            : "";
   if (name === "mention") {
     const tags = referenceTags(refs);
+    // @ 只列创作栏里真正已经上传的素材（refs 顺序就是「图1 / 视频1 / 图2…」的顺序）。
+    // 素材库里没放进来的东西一律不进这个列表，否则点了也不知道引用的是哪张，
+    // 想从库里挑素材走底部的「其他来源」。
+    const attached = refs.map(asset).filter(Boolean);
     box.innerHTML =
-      assets
-        .map(
-          (a) =>
-            `<button class="menu" data-mention="${a.id}">${thumb(a)}${tags.has(a.id) ? esc(tags.get(a.id)) + "　" : ""}${esc(a.name.slice(0, 24))}</button>`,
-        )
-        .join("") || menu("assets", "添加素材");
-  } else
+      `<div class="mentionList">` +
+      (attached
+        .map((a) => {
+          // 名字优先用创作栏里的「图1 / 视频1」，其次自定义名，最后退回素材编号。
+          const label = tags.get(a.id) || names.assets[a.id] || a.tag;
+          return `<button class="menu mentionItem" data-mention="${esc(a.id)}" title="${esc(assetName(a))}">${thumb(a)}<span class="mentionName">${esc(label)}</span>${kindIcon(a.kind, "mentionKind")}</button>`;
+        })
+        .join("") ||
+        `<div class="mentionEmpty">${icon("folder-open")}<span>还没上传素材，用下方「其他来源」添加</span></div>`) +
+      `</div>` +
+      `<button type="button" class="menu mentionMore" data-source="more">${icon("folder-open", "mentionSourceIcon")}<span>其他来源</span><span class="grow"></span>${icon("chevron-right", "chev")}</button>`;
+  } else if (name === "seeds")
+    box.innerHTML =
+      `<div class="bar"><h2>最近种子</h2><span class="grow"></span>${ib("dismiss", "x", "收起")}</div>` +
+      seedHistoryPanel();
+  else
     box.innerHTML =
       `<div class="bar" style="padding:0 0 4px"><h2>生成参数</h2><span class="grow"></span>${btn("reset", "恢复默认", "", "link")}${ib("dismiss", "x", "收起")}</div>` +
       `<div class="pSection">${pCap("画面")}${sizePanel()}${timePanel()}</div>` +
       `<div class="pSection">${pCap("输出")}${audioPanel()}${batchRow()}</div>` +
-      `<div class="pSection">${qualityPanel()}${seedSection()}</div>` +
-      `<div class="pFoot">${btn("clear", "清空提示词", "", "link")}</div>`;
+      `<div class="pSection">${qualityPanel()}${seedSection()}</div>`;
   box.classList.toggle("aboveControl", Boolean(popupAnchor));
   syncQualityChoices();
   syncAudioChoices();
@@ -1267,7 +1949,7 @@ function lanShareContents() {
   const shell = (state, on, body, toggle = true) =>
     `<section class="lanCard" aria-label="局域网接入"><div class="lanHead"><div class="lanTitle"><h3>局域网接入</h3><small class="lanState" data-on="${on}">${state}</small></div>${
       toggle
-        ? `<button type="button" role="switch" class="lanToggle" aria-checked="${on}" aria-label="局域网访问" title="${on ? "关闭局域网访问" : "开启局域网访问"}" data-do="${on ? "lanModeOff" : "lanModeOn"}"></button>`
+        ? `<button type="button" role="switch" class="lanToggle" aria-checked="${on}" aria-label="局域网访问" title="${on ? "关闭局域网访问" : "开启局域网访问"}" data-do="lanToggle"></button>`
         : ""
     }</div>${body}</section>`;
   if (!lanShare) return shell("正在读取…", false, '<div class="lanBody"><p class="lanNote">正在检查网卡状态…</p></div>', false);
@@ -1280,40 +1962,103 @@ function lanShareContents() {
   const items = (lanShare.addresses || [])
     .map(address => `<li class="lanItem"><input class="lanAddr" readonly aria-label="工作台局域网地址" value="${esc(address)}"><button type="button" class="lanCopy" data-do="copyLanAddress">复制链接</button></li>`)
     .join("");
+  const share = `<div class="lanShareRow"><p>让主站（另一套系统）用这个地址调用这台电脑的算力</p><button type="button" role="switch" class="lanToggle" aria-checked="${!!lanShare.shared}" aria-label="主站共享" title="${lanShare.shared ? "关闭主站共享" : "开启主站共享"}" data-do="lanShareToggle"></button></div>`;
   const body = items
-    ? `<div class="lanBody"><p class="lanHint">把这个链接发给同一网络的人，浏览器打开即可使用。</p><ul class="lanList">${items}</ul><p class="lanNote">${lanShare.shared ? "主站共享已启用，主站任务与工作台共用同一条队列。" : "主站接入需要主站共享模式。"}工作台没有账号鉴权，请勿映射到公网。</p></div>`
+    ? `<div class="lanBody"><p class="lanHint">把这个链接发给同一网络的人，浏览器打开即可使用。</p><ul class="lanList">${items}</ul>${share}<p class="lanNote">${lanShare.shared ? "主站共享已开启，主站接口不再要求密钥。" : "主站共享关闭时，主站接口需要本机密钥。"}工作台没有账号鉴权，请勿映射到公网。</p></div>`
     : `<div class="lanBody"><p class="lanNote">已开启局域网访问，但这台机器的网卡地址暂时连不上服务。请检查网线或 Wi-Fi 后点重新读取。</p><div class="between"><button type="button" class="lanRetry" data-do="lanRetry">重新读取</button></div></div>`;
   return shell(state, true, body);
 }
 
-async function readLanShare() {
-  lanShare = await api('lan-share').catch(() => ({error:true}));
-  const panel = $('#lanShare');
-  if (panel) panel.innerHTML = lanShareContents();
+// 就地改写旧节点：结构一致时只更新属性与文本，不重建元素，卡片就不会整块重绘闪一下。
+function syncTree(oldNode, newNode) {
+  if (!oldNode || oldNode.nodeName !== newNode.nodeName) {
+    if (oldNode) oldNode.replaceWith(newNode);
+    return;
+  }
+  if (oldNode.nodeType === 3) {
+    if (oldNode.nodeValue !== newNode.nodeValue) oldNode.nodeValue = newNode.nodeValue;
+    return;
+  }
+  for (const a of [...oldNode.attributes]) if (!newNode.hasAttribute(a.name)) oldNode.removeAttribute(a.name);
+  for (const a of [...newNode.attributes]) if (oldNode.getAttribute(a.name) !== a.value) oldNode.setAttribute(a.name, a.value);
+  const before = [...oldNode.childNodes], after = [...newNode.childNodes];
+  if (before.length !== after.length) { oldNode.replaceChildren(...after); return; }
+  after.forEach((kid, i) => syncTree(before[i], kid));
 }
 
-async function switchLanMode(mode) {
+function paintLanShare() {
   const panel = $('#lanShare');
-  lanShare = null;
-  if (panel) panel.innerHTML = lanShareContents();
+  if (!panel) return;
+  const box = document.createElement("div");
+  box.innerHTML = lanShareContents();
+  const next = box.firstElementChild;
+  if (!next) return;
+  const card = panel.firstElementChild;
+  if (card) syncTree(card, next);
+  else panel.replaceChildren(next);
+}
+
+// 局域网状态有缓存：一分钟内重复打开设置不再打接口，网卡地址变了（换 Wi-Fi、插网线）
+// 过期后才会静默拉一次就地更新，过程中不改卡片结构，所以看不到「重新读取」的动静。
+let lanFetchedAt = 0;
+let lanPending = null;
+const LAN_TTL = 60000;
+
+async function readLanShare(force = false) {
+  if (!force && lanShare && !lanShare.error && Date.now() - lanFetchedAt < LAN_TTL) {
+    paintLanShare();
+    return;
+  }
+  if (lanPending) await lanPending;
+  lanPending = api("lan-share").then(
+    (data) => { lanShare = data; },
+    () => { lanShare = { error: true }; },
+  );
+  await lanPending;
+  lanPending = null;
+  lanFetchedAt = Date.now();
+  paintLanShare();
+}
+
+// 局域网开关与主站共享都即时生效：只改运行期状态，不再重启后台。
+// 唯一例外是「以本机模式启动后第一次开放局域网」，那需要换监听地址，接口会返回 restarting。
+// 切换全程不动界面：不插「正在读取…」中间态、也不预先拨动开关，等接口回来一次更新，
+// 失败（比如队列正在生成）时开关就停在原位，不会出现「拨过去又弹回」的抖动。
+let lanBusy = false;
+
+async function switchLanMode(mode) {
+  if (lanBusy) return;
+  lanBusy = true;
+  const card = $('#lanShare')?.querySelector('.lanCard');
+  if (card) card.dataset.busy = "1";
+  let result;
   try {
-    await api('lan-mode', { mode });
+    result = await api('lan-mode', { mode });
   } catch (e) {
+    if (card) card.removeAttribute("data-busy");
+    lanBusy = false;
     toast(e.message);
-    return readLanShare();
+    return;
   }
-  toast(mode === "local" ? "正在关闭局域网访问" : "正在开启局域网访问");
-  sessionStorage.setItem("studio.reopenPrefs", "1");
-  await new Promise(r => setTimeout(r, 1500));
-  for (let i = 0; i < 60; i++) {
-    try {
-      await api('queue/state');
-      location.reload();
-      return;
-    } catch {}
-    await new Promise(r => setTimeout(r, 800));
+  if (result && result.restarting) {
+    lanBusy = false;
+    toast("正在重新绑定端口，稍等几秒…");
+    sessionStorage.setItem("studio.reopenPrefs", "1");
+    for (let i = 0; i < 60; i++) {
+      await new Promise(r => setTimeout(r, 800));
+      try {
+        await api('queue/state');
+        location.reload();
+        return;
+      } catch {}
+    }
+    toast("后台没有按时恢复，请手动运行 start.bat 后刷新页面");
+    return;
   }
-  toast("后台没有按时恢复，请手动运行 start.bat 后刷新页面");
+  if (card) card.removeAttribute("data-busy");
+  await readLanShare(true);
+  lanBusy = false;
+  toast(mode === "local" ? "局域网访问已关闭" : mode === "lan-share" ? "主站共享已开启" : "主站共享已关闭");
 }
 
 function openDrawer(k) {
@@ -1349,9 +2094,10 @@ function drawDrawer() {
         .reverse()
         .map((a) => {
           const name = referenceName(tags.get(a.id));
+          const label = assetName(a);
           return `<div class="asset">
-            ${previewButton(a, name || a.name, "assetPreview", true)}
-            <button type="button" data-pick="${a.id}" aria-pressed="${!!name}">${name ? `<span>${esc(name)}<br><small>${esc(a.name)}</small></span><b class="order" aria-hidden="true">✓</b>` : `<span>${esc(a.name)}</span>`}</button>
+            ${previewButton(a, name || label, "assetPreview", true)}
+            <button type="button" data-pick="${a.id}" aria-pressed="${!!name}">${name ? `<span>${esc(name)}<br><small>${esc(label)}</small></span><b class="order" aria-hidden="true">✓</b>` : `<span>${esc(label)}</span>`}</button>
             ${editing ? "" : btn("delete", icon("trash-2"), "删除素材")}
           </div>`;
         })
@@ -1379,13 +2125,28 @@ function drawDrawer() {
           const pending = ["queued", "running"].includes(t.status);
           const state = { queued: "排队", running: "处理中", failed: "失败", done: "已完成", cancelled: "已取消" }[t.status];
           const detail = t.error || sec(t.elapsed);
-          return `<section class="task" data-task="${esc(t.id)}">
-            <h3>${esc(label || t.mode)} · ${state}</h3>
-            <p>${esc(title(t.params) || t.result?.name || label || t.mode)}</p>
-            <small>${esc(date(t.created))}</small>
-            <div class="live">${pending ? status(t) : esc(detail)}${t.status === "done" && !t.output_available ? " · 成品文件不可用" : ""}</div>
-            <div class="wrap">${t.status === "queued" ? btn("reschedule", "改时间") : ""}
-              ${pending ? btn("cancel", "取消任务") : btn("reuse", "复用参数")}
+          // 每条任务都带一张左侧「预览卡」：成品是封面（悬停试看、点开播放），
+          // 排队 / 生成中是同尺寸的进度块，显示已等待 / 已生成的时间。
+          const playable = t.status === "done" && t.output_available;
+          const activeJob = t.status === "running" || t.status === "queued";
+          const seconds = clock(p.duration_us ? p.duration_us / 1e6 : (p.total_frames || p.frames || 0) / 24);
+          const pct = Math.min(100, Math.round(t.prog?.pct || 0));
+          const visual = playable
+            ? `<button class="taskThumb" data-do="viewTask" data-task-preview="${esc(t.id)}" aria-label="播放成品"><img loading="lazy" src="${cover(t)}" alt=""><span class="taskPlay">${icon("play")}</span><i class="taskTime">${seconds}</i></button>`
+            : activeJob
+              ? `<div class="taskThumb flat"><span>${t.status === "running" ? "生成中" : "等待中"}</span><b class="taskClock">${clock(t.elapsed)}</b>${t.status === "running" ? `<i class="taskBar"><b style="width:${pct}%"></b></i>` : ""}</div>`
+              : "";
+          return `<section class="task${playable ? " playable" : ""}" data-task="${esc(t.id)}">
+            <div class="taskTop">
+              ${visual}
+              <div class="taskMeta">
+                <h3>${esc(label || t.mode)} · ${state}</h3>
+                <p>${esc(names.works[t.id] || title(t.params) || t.result?.name || label || t.mode)}</p>
+                <small>${esc(date(t.created))}</small>
+              </div>
+            </div>
+            ${playable ? "" : `<div class="live">${pending ? status(t) : esc(detail)}${t.status === "done" && !t.output_available ? " · 成品文件不可用" : ""}</div>`}            <div class="wrap">${t.status === "queued" ? btn("reschedule", "改时间") + (t.queue_rank === 0 ? "" : btn("jump", "插队", "移到队首，当前任务结束后立刻开始")) : ""}
+              ${pending ? btn("cancelRestore", "取消", "取消任务，并把当时的参数和内容还原到编辑区") + btn("cancelDrop", "删除", "取消任务，不还原内容", "danger") : btn("reuse", "复用参数")}
               ${t.output_available ? btn("viewTask", "查看成品") : ""}</div></section>`;
         })
         .join("") +
@@ -1402,16 +2163,28 @@ function drawDrawer() {
       </section>`;
   $("#drawerBody").innerHTML = html;
   reveal($("#drawerBody"), 4);
+  // 任务列表里的成品缩略图：悬停静音试看，点一下进播放器。
+  // 这个面板本身就是抽屉，所以要跳过 bindHover 里「抽屉打开就不预览」的判断。
+  bindHover(
+    "[data-task-preview]",
+    (el) => {
+      const t = tasks.find((x) => x.id === el.dataset.taskPreview);
+      return t?.result?.url ? { url: t.result.url, poster: cover(t) } : null;
+    },
+    true,
+  );
 }
-function reuse(t) {
+// tolerant=true 用于「取消并还原」：素材被删掉的引用跳过，其余照常放回编辑区。
+function reuse(t, tolerant = false) {
   const p = t.params;
   if (p.mode === "continuation") return openContinuation(t, p);
-  if (ids(p).some((id) => !asset(id)))
+  const missing = ids(p).some((id) => !asset(id));
+  if (missing && !tolerant)
     throw Error("原素材已缺失，无法完整复用。可复制提示词后重新选图。");
   frameMode = p.mode === "fl2va";
-  refs = [...(p.refs || [])];
-  first = p.first_frame;
-  last = p.last_frame;
+  refs = [...(p.refs || [])].filter((id) => !tolerant || asset(id));
+  first = tolerant && p.first_frame && !asset(p.first_frame) ? null : p.first_frame;
+  last = tolerant && p.last_frame && !asset(p.last_frame) ? null : p.last_frame;
   setSize(...p.size);
   cfg.frames = p.frames;
   cfg.audio = p.audio;
@@ -1434,6 +2207,7 @@ function reuse(t) {
   popup();
   controls();
   restoreRange();
+  return missing;
 }
 async function submit() {
   if (!presets?.installed) throw Error("未能读取模型状态，请刷新页面或重启工作台");
@@ -2414,6 +3188,28 @@ function versionPromptText(p, tags, v) {
   if (v === "expanded" && expanded) return promptMarkup(expanded, tags);
   return promptMarkup(workPrompt(p), tags);
 }
+// 改名和标签只放在「点开作品」之后的详情里，卡片上只留查看和使用。
+function workMetaHTML(t) {
+  if (!t) return "";
+  const list = tagList("works", t.id);
+  return `<div class="workMeta">
+    <div class="pCapRow">${pCap("名字与标签")}<span class="grow"></span>
+      ${btn("renameWork", icon("pencil") + "<span>改名</span>", "重命名这条作品", "pBtn")}
+      ${btn("tagWork", icon("tag") + "<span>标签</span>", "编辑标签", "pBtn")}</div>
+    <div class="workName">${esc(workName(t))}</div>
+    ${
+      list.length
+        ? `<div class="cardTags">${list
+            .map((x) => `<span class="tagChip">${esc(x)}</span>`)
+            .join("")}</div>`
+        : '<small class="metaEmpty">还没有标签</small>'
+    }
+  </div>`;
+}
+function refreshWorkMeta() {
+  const box = $("#workMeta");
+  if (box && current) box.innerHTML = workMetaHTML(current);
+}
 function show(t) {
   if (!t?.result?.url) throw Error("找不到成品");
   closeDrawer();
@@ -2446,7 +3242,7 @@ function show(t) {
     ...(p.lora?.startsWith("pika_") && opts.sampler
       ? [["采样器", esc(String(opts.sampler).toUpperCase())]]
       : []),
-    ["随机种子", p.seed < 0 ? "每次随机" : esc(p.seed) + " " + btn("copySeed", icon("copy"), "复制种子")],
+    ["随机种子", p.seed < 0 ? "每次随机" : esc(p.seed) + " " + btn("copySeed", icon("copy"), "复制种子") + btn("reuseSeed", icon("dices") + "用这个种子", "锁定该种子，回到创作栏用当前提示词再生成")],
     ["生成耗时", esc(sec(t.elapsed)) +
       (t.forecast ? ` <small>预估 ${esc(sec(t.forecast.mid))}</small>` : "")],
     ["提交时间", esc(date(t.created))],
@@ -2495,6 +3291,7 @@ function show(t) {
     : "";
 
   $("#details").innerHTML =
+    `<div id="workMeta">${workMetaHTML(t)}</div>` +
     `<h2>生成信息</h2>` +
     `<div class="promptBlock" id="promptBlock" data-v="${promptTab || "draft"}">` +
     `<div class="pCapRow">${pCap("提示词")}${promptTabs}<span class="grow"></span>${ib("copyPrompt", "copy", "复制提示词")}</div>` +
@@ -2814,12 +3611,39 @@ async function action(a, el) {
     case "purge":
       return changeWorks([el.closest("[data-deleted]").dataset.deleted], a);
     case "home":
+    case "navWorks":
       onlyStars = false;
       $("[data-do=favorites]").classList.remove("starred");
       $("#filter").value = $("#search").value = "";
       staticLists();
-      gallery(true);
-      $("#galleryScroll").scrollTo(0, 0);
+      showView("works");
+      break;
+    case "navAssets":
+      showView("assets");
+      break;
+    case "citeWork":
+      return citeWork(t);
+    case "citeAsset":
+      return citeIntoPrompt(el.closest("[data-asset]")?.dataset.asset);
+    case "tagWork":
+      return openTagEditor("works", t?.id, el);
+    case "tagAsset":
+      return openTagEditor("assets", el.closest("[data-asset]")?.dataset.asset, el);
+    case "renameWork":
+      return openNameEditor("works", t?.id, el);
+    case "renameAsset":
+      return openNameEditor("assets", el.closest("[data-asset]")?.dataset.asset, el);
+    case "deleteAsset":
+      return removeAsset(el.closest("[data-asset]")?.dataset.asset);
+    case "uploadAssets":
+      $("#files").click();
+      break;
+    case "assetSearch":
+      $("#assetSearch").hidden = !$("#assetSearch").hidden;
+      if ($("#assetSearch").hidden) {
+        $("#assetSearch").value = "";
+        assetGallery(true);
+      } else $("#assetSearch").focus();
       break;
     case "search":
       $("#search").hidden = !$("#search").hidden;
@@ -2840,8 +3664,13 @@ async function action(a, el) {
       syncPlayer();
       break;
     case "more":
-      limit += 60;
-      gallery(true);
+      if (view === "assets") {
+        assetLimit += 120;
+        assetGallery(true);
+      } else {
+        limit += 60;
+        gallery(true);
+      }
       break;
     case "gpuInfo": {
       const box = $("#ask");
@@ -2859,6 +3688,8 @@ async function action(a, el) {
     case "queue":
       openDrawer(a);
       return refresh();
+    case "sources":
+      return sourceOpen(el, true, "above");
     case "assets":
     case "prefs":
       openDrawer(a);
@@ -2867,13 +3698,12 @@ async function action(a, el) {
       const field = el.parentElement.querySelector('input');
       return copy(field.value,field);
     }
-    case "lanModeOn":
-      return switchLanMode("lan");
-    case "lanModeOff":
-      return switchLanMode("local");
+    case "lanToggle":
+      return switchLanMode(lanShare && lanShare.mode && lanShare.mode !== "local" ? "local" : "lan");
+    case "lanShareToggle":
+      return switchLanMode(lanShare && lanShare.shared ? "lan" : "lan-share");
     case "lanRetry":
-      lanShare = null;
-      return readLanShare();
+      return readLanShare(true);
     case "closeDrawer":
       closeDrawer();
       break;
@@ -2907,37 +3737,8 @@ async function action(a, el) {
     case "upload":
       $("#files").click();
       break;
-    case "delete": {
-      const id = el.closest(".asset").querySelector("[data-pick]").dataset.pick;
-      if (active().some((x) => ids(x.params).includes(id)))
-        throw Error("任务正在使用这份素材");
-      const before = { text: prompt.value, refs: [...refs], first, last };
-      const file = asset(id)
-        .path.replaceAll(String.fromCharCode(92), "/")
-        .split("/")
-        .pop();
-      const result = await api(
-        "assets/" + encodeURIComponent(id),
-        null,
-        "DELETE",
-      );
-      syncAssetList(result.all);
-      const after = JSON.stringify([prompt.value, refs, first, last]);
-      controls();
-      drawDrawer();
-      toast("素材已移入回收站", async () => {
-        await changeAsset(file, "restore");
-        if (after === JSON.stringify([prompt.value, refs, first, last])) {
-          refs = before.refs;
-          first = before.first;
-          last = before.last;
-          prompt.value = before.text;
-          controls();
-          if (drawer === "assets") drawDrawer();
-        }
-      });
-      break;
-    }
+    case "delete":
+      return removeAsset(el.closest(".asset").querySelector("[data-pick]").dataset.pick);
     case "mode":
       popup();
       openList(
@@ -2966,7 +3767,7 @@ async function action(a, el) {
       break;
     case "expand":
       expanded = !expanded;
-      prompt.classList.toggle("large", expanded);
+      resizePrompt();
       restoreRange();
       break;
     case "dismiss":
@@ -2994,12 +3795,26 @@ async function action(a, el) {
         const input = $("#seed");
         if (input) input.value = v;
       }
+      paintSeedBar();
       toast((wasRandom ? "已取种子 " + v + "，切到固定" : "已换种子 " + v));
       break;
     }
+    case "seedToggle":
+      if (pop === "seeds") popup();
+      seedToggle();
+      break;
+    case "seedHistory":
+      popup(pop === "seeds" ? "" : "seeds", false, el);
+      break;
+    case "reuseSeed":
+      if (!(t?.params?.seed >= 0)) break;
+      closeViewer();
+      pinSeed(t.params.seed);
+      break;
     case "clear":
       prompt.value = "";
       popup();
+      resizePrompt();
       restoreRange();
       break;
     case "generate":
@@ -3009,8 +3824,25 @@ async function action(a, el) {
       paused = !paused;
       drawDrawer();
       break;
-    case "cancel":
+    case "jump":
+      if (!t) throw Error("任务已结束，请刷新后再试");
+      await api("tasks/" + t.id + "/jump", {});
+      toast("已插队，当前任务结束后立刻开始");
+      await refresh();
+      break;
+    case "cancelRestore": {
+      if (!t) throw Error("任务已结束，请刷新后再试");
       await api("tasks/" + t.id + "/cancel", {});
+      // 取消后把当时的参数和内容放回编辑区（会覆盖当前内容）。
+      const missing = reuse(t, true);
+      toast(missing === true ? "已取消 · 素材已缺失，其余参数已还原" : "已取消 · 参数和内容已还原");
+      await refresh();
+      break;
+    }
+    case "cancelDrop":
+      if (!t) throw Error("任务已结束，请刷新后再试");
+      await api("tasks/" + t.id + "/cancel", {});
+      toast("已取消 · 未还原内容");
       await refresh();
       break;
     case "previousTaskPage":
@@ -3170,11 +4002,17 @@ async function action(a, el) {
 }
 document.addEventListener("click", async (e) => {
   const el = e.target.closest("button,[data-open]");
-  if (e.target.closest("#listMenu,#planner,#refPeek,#refLightbox,#continuation")) return;
+  if (e.target.closest("#listMenu,#planner,#refLightbox,#continuation,#pickLibrary")) return;
+  // 其他来源浮层只接管自己的按钮，其余点击仍然穿透给下面的逻辑。
+  if (e.target.closest("#sourceMenu") && !e.target.closest("[data-source]")) return;
+  // 悬停面板里的下拉是系统下拉菜单，要放行；面板其它位置仍然不接管点击。
+  if (e.target.closest("#refPeek") && !e.target.closest("[data-list]")) return;
   if (e.target.closest("#ask") && !el?.dataset.list) return;
-  if (!e.target.closest("#popup,.controls,#ask") && pop) popup();
+  if (!e.target.closest("#popup,.controls,#ask,#seedBar") && pop) popup();
   if (!el) return;
   const d = el.dataset;
+  if (d.source) return sourceAction(d.source, el);
+  if (d.seedUse) return pinSeed(d.seedUse);
   if (d.tag !== undefined) return filterByTag(d.tagScope, d.tag);
   if (d.list) return showList(el);
   if (d.batchStep) return batchStep(Number(d.batchStep));
@@ -3210,7 +4048,15 @@ document.addEventListener("change", async (e) => {
     case "files": {
       const files = [...e.target.files];
       e.target.value = "";
-      if(editingAssets()) await uploadEdit(files);
+      if (editingAssets()) await uploadEdit(files);
+      else if (uploadIntoPrompt) {
+        // 从「其他来源 / 素材库」里上传：直接写进提示词，和 @ 引用同一套动作。
+        uploadIntoPrompt = false;
+        const made = await upload(files, true);
+        closePick();
+        (made || []).forEach((a, i) => insertReference(a.id, i === 0));
+      } else if (view === "assets" && !continuationDialog.open)
+        await uploadToLibrary(files);
       else await upload(files);
       break;
     }
@@ -3236,6 +4082,7 @@ document.addEventListener("input", (e) => {
   if (e.target.id === "seed") {
     cfg.seed = e.target.value;
     save("config", cfg);
+    paintSeedBar();
   }
 });
 window.addEventListener("resize", resizePrompt);
@@ -3261,6 +4108,7 @@ document.onkeydown = (e) => {
     listAnchor ||
     $("#capture").open ||
     continuationDialog.open ||
+    pickDialog.open ||
     drawer
   )
     return;
@@ -3360,6 +4208,7 @@ document.ondrop = (e) => {
     e.target.closest(".tile[data-do=first],.tile[data-do=last]")?.dataset.do ||
     slot;
   if(continuationDialog.open) uploadEdit(e.dataTransfer.files);
+  else if (view === "assets") uploadToLibrary([...e.dataTransfer.files]);
   else upload([...e.dataTransfer.files], true, target);
 };
 document.onpaste = (e) => {
@@ -3368,6 +4217,7 @@ document.onpaste = (e) => {
   if (!files.length) return; // Preserve normal text editing.
   e.preventDefault();
   if(continuationDialog.open) uploadEdit(files);
+  else if (view === "assets") uploadToLibrary(files);
   else upload(files);
 };
 const galleryScroll = $("#galleryScroll"),
@@ -3668,6 +4518,7 @@ async function refresh() {
           t.scheduled_at,
           t.params.release_vram,
           t.params.idle_minutes,
+          t.queue_rank ?? "",
           t.output_available,
         ]),
       ]);
@@ -3695,6 +4546,7 @@ async function refresh() {
         syncAssetList(newer);
         controls();
         if (drawer === "assets") drawDrawer();
+        if (view === "assets") assetGallery(true);
       }
     }
     if (tasks.some((t) => t.status === "failed" && wasActive.has(t.id)))
@@ -3708,10 +4560,17 @@ async function refresh() {
         for (const t of active()) {
           const el = $('[data-task="' + t.id + '"] .live');
           if (el) el.innerHTML = status(t);
+          // 预览块里的计时和进度条跟着刷，不用整块重绘
+          const clockEl = $('[data-task="' + t.id + '"] .taskClock');
+          if (clockEl) clockEl.textContent = clock(t.elapsed);
+          const barEl = $('[data-task="' + t.id + '"] .taskBar b');
+          if (barEl && t.prog) barEl.style.width = Math.min(100, Math.round(t.prog.pct)) + "%";
         }
     }
     if (changed) refreshAt = 0;
     gallery();
+    // 历史/任务列表更新后，种子历史才有内容
+    paintSeedBar();
     refreshCount++;
   } catch (e) {
     idleGpu = null;
@@ -3737,6 +4596,8 @@ async function init() {
   presets = await api("presets");
   await loadModelInventory(presets);
   assets = presets.assets;
+  tags = await api("tags").catch(() => ({ works: {}, assets: {} }));
+  names = await api("names").catch(() => ({ works: {}, assets: {} }));
   if(presets.installed?.gpu?.mb && presets.installed.gpu.mb<15000){defaults.tier=0;if(!storage("config",null))cfg.tier=0}
   const saved = JSON.parse(sessionStorage.getItem("tela.draft") || "null");
   if (saved) {
@@ -3751,6 +4612,8 @@ async function init() {
   gallery(true);
   await refresh();
   setInterval(refresh, 1500);
+  // 页面一打开就备好局域网状态，之后一分钟内反复开设置都不再请求
+  void readLanShare();
   if (sessionStorage.getItem("studio.reopenPrefs")) {
     sessionStorage.removeItem("studio.reopenPrefs");
     openDrawer("prefs");
@@ -3774,18 +4637,34 @@ function paintRange(el) {
   const n =
     (100 * (+el.value - Number(el.min || 0))) /
     (Number(el.max || 100) - Number(el.min || 0));
-  el.style.setProperty("--fill", n + "%");
+  // 时长滑杆的填充从滑块圆心算起，和刻度共用同一个缩进，才不会差半颗滑块。
+  // 注意不能写 calc(... * 数字)：Chrome 不认 calc 里的乘法，整条背景会失效。
+  const p = n / 100;
+  el.style.setProperty(
+    "--fill",
+    el.id === "durationSlider"
+      ? `calc(${(100 * p).toFixed(3)}% + ${(8.5 - 17 * p).toFixed(2)}px)`
+      : n + "%",
+  );
 }
 function staticLists() {
   const f = $("#filter"),
-    r = $("#rate");
+    r = $("#rate"),
+    af = $("#assetFilter");
   f.innerHTML =
     filters.find((x) => x[0] === f.value)[1] + icon("chevron-down", "chev");
   if (!r.value) r.value = "1";
   r.innerHTML = r.value + "×" + icon("chevron-down", "chev");
+  if (af) {
+    af.value = af.value || "";
+    af.innerHTML =
+      (assetFilters.find((x) => x[0] === af.value) || assetFilters[0])[1] +
+      icon("chevron-down", "chev");
+    af.dataset.items = JSON.stringify(assetFilters);
+  }
 }
-function listButton(k, items, value) {
-  return `<button class="listButton" data-list="${k}" data-items="${esc(JSON.stringify(items))}" value="${esc(value)}" aria-haspopup="listbox">${esc(items.find((x) => x[0] === value)?.[1] || value)}${icon("chevron-down", "chev")}</button>`;
+function listButton(k, items, value, attrs = "") {
+  return `<button type="button" class="listButton" data-list="${k}"${attrs} data-items="${esc(JSON.stringify(items))}" value="${esc(value)}" aria-haspopup="listbox">${esc(items.find((x) => x[0] === value)?.[1] || value)}${icon("chevron-down", "chev")}</button>`;
 }
 function closeList(focus = false) {
   const a = listAnchor;
@@ -3856,8 +4735,248 @@ function openList(el, key, items, value) {
   listMenu.scrollTop =
     selected.offsetTop - listMenu.clientHeight / 2 + selected.offsetHeight / 2;
 }
+
+// ================================================================ 其他来源
+// @ 列表底部的「其他来源」：悬停（或点击）在右侧弹出一层菜单，和右键菜单一个感觉。
+// 用 popover 挂到 top-layer，才不会被 #popup 的滚动容器裁掉。
+const sourceMenu = document.createElement("div");
+sourceMenu.id = "sourceMenu";
+sourceMenu.setAttribute("popover", "manual");
+sourceMenu.setAttribute("role", "menu");
+sourceMenu.setAttribute("aria-label", "其他来源");
+let sourceAnchor = null,
+  sourceOpenTimer,
+  sourceHideTimer;
+function sourceHide() {
+  clearTimeout(sourceOpenTimer);
+  clearTimeout(sourceHideTimer);
+  sourceAnchor = null;
+  if (sourceMenu.matches(":popover-open")) sourceMenu.hidePopover();
+  sourceMenu.remove();
+}
+function sourceHideSoon() {
+  clearTimeout(sourceHideTimer);
+  sourceHideTimer = setTimeout(sourceHide, 220);
+}
+function sourceOpen(anchor, now = false, place = "right") {
+  if (!anchor?.isConnected) return;
+  clearTimeout(sourceOpenTimer);
+  clearTimeout(sourceHideTimer);
+  if (sourceAnchor === anchor && sourceMenu.matches(":popover-open")) return;
+  const render = () => {
+    if (!anchor.isConnected) return;
+    closeList();
+    sourceAnchor = anchor;
+    sourceMenu.innerHTML =
+      `<button role="menuitem" data-source="upload">${icon("upload")}<span class="srcText"><b>上传文件</b><small>从电脑选图片、视频或音频</small></span></button>` +
+      `<button role="menuitem" data-source="library">${icon("grid-3x3")}<span class="srcText"><b>素材库</b><small>挑已有的创作和素材</small></span></button>`;
+    (document.fullscreenElement || document.body).append(sourceMenu);
+    sourceMenu.showPopover();
+    const r = anchor.getBoundingClientRect(),
+      w = sourceMenu.offsetWidth,
+      h = sourceMenu.offsetHeight;
+    // 两种摆放：@ 面板里贴在行右侧；素材格上方的加号按钮则向上展开。
+    const left =
+      place === "above"
+        ? r.left
+        : r.right + 8 + w > innerWidth - 8
+          ? r.left - w - 8
+          : r.right + 8;
+    const top = place === "above" ? r.top - h - 8 : r.bottom - h;
+    Object.assign(sourceMenu.style, {
+      left: Math.max(8, Math.min(innerWidth - w - 8, left)) + "px",
+      top: Math.max(8, Math.min(innerHeight - h - 8, top)) + "px",
+    });
+    // 悬停展开时不抢焦点，免得提示词的输入光标被打断；点击展开才聚焦。
+    if (now) sourceMenu.querySelector("[data-source=upload]")?.focus({ preventScroll: true });
+  };
+  if (now) render();
+  else sourceOpenTimer = setTimeout(render, 110);
+}
+
+// ================================================================ 素材库弹窗
+// 挑素材专用：把主页的「创作 / 素材库」两栏搬进弹窗，支持搜索，选中即写进提示词。
+const pickDialog = $("#pickLibrary");
+let pickTab = "assets",
+  uploadIntoPrompt = false,
+  pickQuery = "";
+function pickCard(item, isWork) {
+  const label = isWork ? workName(item) : assetName(item);
+  const kind = isWork ? "video" : item.kind;
+  return `<button type="button" class="pickCard" data-pick-id="${esc(item.id)}" data-pick-kind="${isWork ? "work" : "asset"}" aria-label="选择 ${esc(label)}">
+    <span class="pickArt">${
+      isWork
+        ? `<span class="thumbMedia">${icon("video")}<img class="thumbCover" loading="lazy" src="${cover(item)}" alt="" onerror="this.remove()"></span>`
+        : thumb(item)
+    }<span class="pickKind">${kindIcon(kind)}</span></span>
+    <span class="pickLabel">${esc(label.slice(0, 44) || "未命名")}</span>
+  </button>`;
+}
+function pickMatches(parts) {
+  return (
+    !pickQuery || parts.join(" ").toLowerCase().includes(pickQuery)
+  );
+}
+function pickRender() {
+  if (!pickDialog.open) return;
+  const works = historyRows.filter(
+    (t) =>
+      t.result?.url &&
+      pickMatches([
+        workName(t),
+        raw(t.params),
+        t.params?.seed,
+        names.works[t.id] || "",
+        tagList("works", t.id).join(" "),
+      ]),
+  );
+  const listed = assets.filter((a) =>
+    pickMatches([
+      assetName(a),
+      a.name,
+      a.name.replace(/\.[^.]+$/, ""),
+      a.tag,
+      names.assets[a.id] || "",
+      tagList("assets", a.id).join(" "),
+    ]),
+  );
+  $("#pickWorkCount").textContent = works.length;
+  $("#pickAssetCount").textContent = listed.length;
+  all("[data-pick]", pickDialog).forEach((b) => {
+    const on = b.dataset.pick === pickTab;
+    b.setAttribute("aria-selected", on);
+    b.tabIndex = on ? 0 : -1;
+  });
+  const isWork = pickTab === "works",
+    items = (isWork ? works : listed).slice(0, 300);
+  $("#pickGrid").innerHTML =
+    items.map((x) => pickCard(x, isWork)).join("") ||
+    `<div class="empty">${icon("search")}没找到匹配的内容</div>`;
+  reveal($("#pickGrid"), 6);
+  $("#pickGrid").scrollTop = 0;
+  bindHover(
+    "#pickGrid .pickCard",
+    (el) => {
+      const id = el.dataset.pickId;
+      if (el.dataset.pickKind === "work") {
+        const t = historyRows.find((x) => x.id === id);
+        return t?.result?.url ? { url: t.result.url, poster: cover(t) } : null;
+      }
+      const a = asset(id);
+      return a?.kind === "video" ? { url: assetUrl(a), poster: assetCover(a) } : null;
+    },
+    true,
+  );
+}
+function openPick(tab = "assets") {
+  pickTab = tab === "works" ? "works" : "assets";
+  pickQuery = "";
+  $("#pickSearch").value = "";
+  popup();
+  sourceHide();
+  closeDrawer();
+  pickRender();
+  if (!pickDialog.open) pickDialog.showModal();
+  pickRender();
+  $("#pickSearch").focus({ preventScroll: true });
+}
+function closePick() {
+  if (pickDialog.open) pickDialog.close();
+  $("#files").dataset.intent = "";
+}
+async function pickChoose(card) {
+  const id = card.dataset.pickId;
+  closePick();
+  if (card.dataset.pickKind === "work") {
+    const t = historyRows.find((x) => x.id === id);
+    if (!t) return toast("这条作品已不存在");
+    if (frameMode) return toast("首尾帧只接受图片，引用成片请先切回参考生视频");
+    const r = await api("assets/from-work", { id: t.id });
+    syncAssetList(r.all);
+    assetKey = "";
+    controls();
+    insertReference(r.asset.id, true);
+    return toast("已引用 " + (referenceTags(refs).get(r.asset.id) || "成片"));
+  }
+  insertReference(id, true);
+  toast("已引用 " + (referenceTags(refs).get(id) || "素材"));
+}
+function sourceAction(kind, el) {
+  if (kind === "more") return sourceOpen(el, true);
+  sourceHide();
+  popup();
+  if (kind === "upload") {
+    uploadIntoPrompt = true;
+    $("#files").click();
+    return;
+  }
+  if (kind === "library") openPick("assets");
+}
+// 悬停展开、移开收起；移进浮层时取消收起，鼠标能顺着斜着划过去。
+$("#popup").addEventListener("pointerover", (e) => {
+  const row = e.target.closest("[data-source=more]");
+  if (row) sourceOpen(row);
+});
+$("#popup").addEventListener("pointerout", (e) => {
+  if (e.target.closest("[data-source=more]")) sourceHideSoon();
+  else if (sourceAnchor && !e.target.closest("#sourceMenu")) sourceHideSoon();
+});
+sourceMenu.addEventListener("pointerenter", () => {
+  clearTimeout(sourceHideTimer);
+});
+sourceMenu.addEventListener("pointerleave", sourceHideSoon);
+// 文件选择框取消时不会有 change 事件：回到页面的 1.2 秒后自动放弃这次的「写进提示词」意图。
+let uploadIntentTimer;
+window.addEventListener("focus", () => {
+  if (!uploadIntoPrompt) return;
+  clearTimeout(uploadIntentTimer);
+  uploadIntentTimer = setTimeout(() => (uploadIntoPrompt = false), 1200);
+});
+
+pickDialog.addEventListener("click", async (e) => {
+  e.stopPropagation();
+  const upload = e.target.closest("[data-do=pickUpload]");
+  if (upload) {
+    uploadIntoPrompt = true;
+    $("#files").click();
+    return;
+  }
+  if (e.target.closest("[data-do=closePick]")) return closePick();
+  const tab = e.target.closest("[data-pick]");
+  if (tab) {
+    pickTab = tab.dataset.pick === "works" ? "works" : "assets";
+    return pickRender();
+  }
+  const card = e.target.closest("[data-pick-id]");
+  if (card) {
+    try {
+      await pickChoose(card);
+    } catch (err) {
+      toast(err.message || "引用失败");
+    }
+    return;
+  }
+  if (e.target === pickDialog) closePick();
+});
+pickDialog.oncancel = (e) => {
+  e.preventDefault();
+  closePick();
+};
+$("#pickSearch").oninput = () => {
+  pickQuery = $("#pickSearch").value.toLowerCase().trim();
+  pickRender();
+};
+pickDialog.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter") return;
+  const card = e.target.closest("[data-pick-id]") || pickDialog.querySelector(".pickCard");
+  if (card) {
+    e.preventDefault();
+    card.click();
+  }
+});
+
 function changeColumns(count) {
-  const grid = $("#grid");
+  const grid = view === "assets" ? $("#assetGrid") : $("#grid");
   const viewport = galleryScroll.getBoundingClientRect();
   const visible = (r) => r.bottom > viewport.top && r.top < viewport.bottom;
   const cards = [...grid.querySelectorAll(".card")];
@@ -3912,6 +5031,13 @@ listMenu.onclick = (e) => {
   closeList(true);
   if (key === "columns") return changeColumns(Number(v));
   if (key === "mode") return action(v, a);
+  if (key === "assetFilter") {
+    a.value = v;
+    assetKind = v;
+    staticLists();
+    assetGallery(true);
+    return;
+  }
   if (key === "filter" || key === "rate") {
     a.value = v;
     staticLists();
@@ -3919,8 +5045,13 @@ listMenu.onclick = (e) => {
     else player.playbackRate = +v;
     return;
   }
-
-
+  // 其它下拉（参考角色等）：换掉按钮上的文字和值，再抛 change 交给调用方处理，
+  // 这样别处照旧监听 onchange，不必为每个下拉写一套选择逻辑。
+  const options = JSON.parse(a.dataset.items || "[]");
+  a.value = v;
+  a.innerHTML =
+    esc(options.find((x) => x[0] === v)?.[1] || v) + icon("chevron-down", "chev");
+  a.dispatchEvent(new Event("change", { bubbles: true }));
 };
 document.addEventListener(
   "pointerdown",
@@ -4465,6 +5596,7 @@ function syncAssetList(next) {
   if (!available.has(first)) first = null;
   if (!available.has(last)) last = null;
   assets = next;
+  assetKey = "";
 }
 async function changeAsset(file, action) {
   const r = await api(
@@ -4623,10 +5755,33 @@ function workPrompt(p) {
   const text = displayPrompt(p);
   return remap(text, bindingsFor(text, libraryTags(p.refs || [])), tags);
 }
+// 缩略图：图片用原图，视频用抽帧封面（抽不出来时退回图标），音频保留音量图标。
+// 抽帧偶尔会超时：封面加载失败自动补拉一次，仍然失败才把图摘掉露出底下同尺寸图标。
+const kindIcon = (kind, cls = "") =>
+  icon(kind === "image" ? "camera" : kind === "video" ? "video" : "volume-2", cls);
 const thumb = (a) =>
   a.kind === "image"
     ? '<img draggable="false" src="' + assetUrl(a) + '" alt="">'
-    : icon(a.kind === "video" ? "video" : "volume-2");
+    : a.kind === "video"
+      ? '<span class="thumbMedia">' + kindIcon("video") +
+        '<img class="thumbCover" draggable="false" loading="lazy" src="' +
+        assetCover(a) + '" alt=""></span>'
+      : '<span class="thumbMedia">' + kindIcon("audio") + "</span>";
+document.addEventListener(
+  "error",
+  (e) => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !img.matches(".thumbCover"))
+      return;
+    if (img.dataset.retry) return img.remove();
+    img.dataset.retry = "1";
+    const url = img.src.split("?")[0];
+    setTimeout(() => {
+      if (img.isConnected) img.src = url + "?r=" + Date.now();
+    }, 1200);
+  },
+  true,
+);
 function chipHTML(a) {
   return (
     '<span class="refChip" contenteditable="false" tabindex="0" role="button" aria-label="预览' +
@@ -4641,7 +5796,7 @@ function chipHTML(a) {
   );
 }
 function previewButton(a, label, className, thumbnailOnly = false) {
-  return `<button type="button" class="${className}" data-preview-asset="${esc(a.id)}" data-preview-label="${esc(label)}" aria-label="预览 ${esc(label)}" title="${esc(a.name)}">${thumb(a)}${thumbnailOnly ? "" : `<span>${esc(label)}</span>`}</button>`;
+  return `<button type="button" class="${className}" data-preview-asset="${esc(a.id)}" data-preview-label="${esc(label)}" aria-label="预览 ${esc(label)}" title="${esc(assetName(a))}">${thumb(a)}${thumbnailOnly ? "" : `<span>${esc(label)}</span>`}</button>`;
 }
 function promptMarkup(text, tags) {
   const bindings = bindingsFor(text, tags);
@@ -4886,7 +6041,9 @@ function mediaHTML(a, large = false, label = referenceName(a.tag)) {
     return (
       "<video playsinline " +
       (large ? "controls" : "muted autoplay") +
-      ' src="' +
+      ' poster="' +
+      assetCover(a) +
+      '" src="' +
       url +
       '"></video>'
     );
@@ -4901,6 +6058,12 @@ lightbox.setAttribute("aria-labelledby", "refLightboxTitle");
 lightbox.innerHTML = `
   <div class="refLightboxHeader">
     <strong id="refLightboxTitle" aria-live="polite"></strong>
+    <span class="grow"></span>
+    <div class="refLightboxActions" role="group" aria-label="素材操作">
+      <button type="button" class="pBtn" data-lb="cite" title="引用到提示词">${icon("at-sign")}<span>引用</span></button>
+      <button type="button" class="pBtn" data-lb="tag" title="加标签">${icon("tag")}<span>标签</span></button>
+      <button type="button" class="pBtn" data-lb="rename" title="重命名">${icon("pencil")}<span>重命名</span></button>
+    </div>
     <button type="button" data-close-preview aria-label="关闭预览" autofocus>${icon("x")}</button>
   </div>
   <div class="refLightboxStage"><div class="refLightboxMedia"></div></div>
@@ -4940,7 +6103,9 @@ function showLightbox(anchor) {
   if (!entry || lightbox.open) return;
   const selector = anchor.closest("#drawer")
     ? "#drawer .assetPreview"
-    : viewer.contains(anchor)
+    : anchor.closest("#assetGrid")
+      ? "#assetGrid [data-preview-asset]"
+      : viewer.contains(anchor)
       ? "#details .workRefPreview"
       : continuationDialog.contains(anchor)
         ? "#editRefs .tile.filled"
@@ -5061,6 +6226,8 @@ function keepPeek() {
   fadeOut = null;
 }
 function fadePeek() {
+  // 面板里的下拉菜单开着时不收面板，否则点选项的瞬间规则面板就没了。
+  if (listAnchor) return;
   if (reducedMotion() || !peek.matches(":popover-open")) return hidePeek();
   fadeOut = peek.animate(
     [
@@ -5074,6 +6241,7 @@ function fadePeek() {
 function hidePeek() {
   clearTimeout(openTimer);
   keepPeek();
+  if (listAnchor && peek.contains(listAnchor)) closeList();
   previewAnchor = null;
   if (peek.matches(":popover-open")) peek.hidePopover();
   peek.replaceChildren();
@@ -5109,12 +6277,10 @@ function rulesPanel(a) {
   const rules = ReferenceRules.parse(prompt.value);
   const saved = rules.get(label) || { shots: [], mode: "", role: "", note: "" };
   const shots = shotNumbers();
+  const roleOptions = [["", "不指定"], ...ReferenceRules.roles.map((r) => [r, r])];
   const wrap = document.createElement("div");
   wrap.className = "peekRules";
   wrap.innerHTML =
-    '<div class="prHead"><strong>使用规则</strong><span data-pr="label">' +
-    esc(label) +
-    "</span></div>" +
     '<div class="prRow"><span>保留方式</span><div class="prChoices" data-pr="modes">' +
     ReferenceRules.modes
       .map(
@@ -5123,11 +6289,9 @@ function rulesPanel(a) {
       )
       .join("") +
     "</div></div>" +
-    '<label class="prRow"><span>参考角色</span><select data-pr="role"><option value="">不指定</option>' +
-    ReferenceRules.roles
-      .map((r) => `<option${saved.role === r ? " selected" : ""}>${esc(r)}</option>`)
-      .join("") +
-    "</select></label>" +
+    '<div class="prRow"><span>参考角色</span>' +
+    listButton("role", roleOptions, saved.role, ' data-pr="role"') +
+    "</div>" +
     (shots.length
       ? '<div class="prRow"><span>适用镜头</span><div class="prShots" data-pr="shots">' +
         shots
@@ -5201,14 +6365,17 @@ function showPeek(anchor) {
     anchor.querySelector("span")?.textContent || referenceName(a.tag);
   const parent = editing ? continuationDialog : history ? viewer : document.body;
   if (peek.parentNode !== parent) parent.append(peek);
+  // 名字和素材编号不摆在浮层里；点顶部画面就直接走现有的预览弹窗。
+  const openable = a.kind !== "audio";
   peek.innerHTML =
-    '<div class="peekMedia">' +
+    (openable
+      ? '<button type="button" class="peekMedia" data-peek="view" title="点击预览" aria-label="预览 ' +
+        esc(assetName(a)) +
+        '">'
+      : '<div class="peekMedia">') +
     mediaHTML(a, false, label) +
-    '</div><div class="peekLabel">' +
-    esc(label) +
-    " · " +
-    esc(a.name) +
-    '</div><div class="peekActions"><button data-peek="view">' +
+    (openable ? "</button>" : "</div>") +
+    '<div class="peekActions"><button data-peek="view">' +
     icon("maximize-2") +
     "预览</button>" +
     (editing || !frameMode ? '<button data-peek="insert">引用</button>' : "") +
@@ -5259,7 +6426,7 @@ document.addEventListener(
       e.preventDefault();
       e.stopPropagation();
       showLightbox(anchor);
-    } else if (!peek.contains(e.target)) hidePeek();
+    } else if (!peek.contains(e.target) && !listMenu.contains(e.target)) hidePeek();
   },
   true,
 );
@@ -5307,6 +6474,19 @@ lightbox.onclick = (e) => {
   if (e.target === lightbox || e.target.closest("[data-close-preview]")) {
     lightbox.close();
     return;
+  }
+  const action = e.target.closest("[data-lb]");
+  if (action) {
+    const { a } = previewItems[previewIndex];
+    if (!a) return;
+    if (action.dataset.lb === "cite") {
+      lightbox.close();
+      citeIntoPrompt(a.id);
+      return;
+    }
+    return action.dataset.lb === "tag"
+      ? openTagEditor("assets", a.id, action)
+      : openNameEditor("assets", a.id, action);
   }
   const button = e.target.closest("button");
   if (button?.dataset.previewStep) movePreview(Number(button.dataset.previewStep));

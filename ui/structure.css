@@ -218,19 +218,6 @@
   flex-direction: column;
   gap: 9px;
 }
-.prHead {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  font-size: 12px;
-}
-.prHead strong {
-  font-weight: 600;
-}
-.prHead span {
-  color: var(--accent);
-  font-size: 11px;
-}
 .prRow {
   display: flex;
   flex-direction: column;
@@ -247,6 +234,19 @@
   background: #ffffff0d;
   font-size: 12.5px;
   color: var(--text);
+}
+/* 参考角色用工作台自带的下拉按钮，而不是浏览器原生 select。 */
+.prRow .listButton {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.prRow .listButton .icon.chev {
+  width: 14px;
+  height: 14px;
 }
 .prChoices,
 .prShots {
@@ -300,7 +300,4 @@
 
 #refPeek:has(.peekRules) .peekMedia :is(img, video) {
   height: 104px;
-}
-#refPeek:has(.peekRules) .peekLabel {
-  padding: 7px 5px 4px;
 }

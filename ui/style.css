@@ -14,6 +14,8 @@
   --text: #f5f5fa;
   --pad: clamp(16px, 2vw, 44px);
   --dock: 210px;
+  /* 上传/素材方块：正方形，桌面 52，窄屏 44 */
+  --tile: 52px;
 }
 body {
   margin: 0;
@@ -90,6 +92,22 @@ button:disabled {
 :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+/* 输入类控件聚焦时不要描边高亮：只把边框提亮一档，搜索框才不会跳出一圈紫环。
+   按钮仍保留 focus-visible 描边，键盘操作才看得出来。 */
+input:not([type="range"]):focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+[contenteditable="true"]:focus-visible {
+  outline: none;
+}
+input:not([type="range"]):focus,
+textarea:focus {
+  border-color: #5b5470;
+}
+.pickSearch:focus-within {
+  border-color: #5b5470;
+  background: #ffffff0a;
 }
 input:not([type="range"]),
 select {
@@ -211,10 +229,12 @@ main {
   padding: 5px 12px;
 }
 
-#search {
+#search,
+#assetSearch {
   max-width: 25vw;
 }
-#grid {
+#grid,
+#assetGrid {
   display: grid;
   grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
   gap: 20px clamp(14px, 1.35vw, 26px);
@@ -269,6 +289,9 @@ main {
   top: 9px;
   right: 10px;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: calc(100% - 20px);
   gap: 4px;
   opacity: 0;
 }
@@ -282,6 +305,243 @@ main {
 }
 .quick :is(button, a[download]):hover {
   background: #404046;
+}
+.quick .tagged {
+  color: var(--accent);
+}
+.cover.cited {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+/* 标签：卡片下方一排小胶囊，点一下就按这个标签筛选。 */
+.cardTags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+.cardTags em {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--muted);
+  align-self: center;
+}
+.tagChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  font-size: 12.5px;
+  line-height: 18px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: #ffffff08;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.tagChip:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.tagChip.on {
+  border-color: var(--accent);
+  background: #bda1ff1f;
+  color: var(--text);
+}
+.tagChip em {
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.7;
+}
+.tagChip .icon {
+  width: 12px;
+  height: 12px;
+}
+.tagBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 var(--pad) 12px;
+}
+.tagBarLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+.tagBarLabel .icon {
+  width: 14px;
+  height: 14px;
+}
+.tagClear {
+  font-size: 12.5px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  color: var(--muted);
+}
+.tagClear:hover {
+  color: var(--text);
+}
+/* 素材列表：图片直接显示，视频用抽帧封面，抽不出来时才露出图标；音频只用图标。
+   缩略图本体由 .thumbMedia 统一负责，这里只保留空态底纹。 */
+.kindArt {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #9c96b3;
+  background: radial-gradient(ellipse at top, #383043, #1d1d25);
+}
+.kindArt .icon {
+  width: 40px;
+  height: 40px;
+}
+/* 素材卡片右下角的类型角标：只有图标，图片 / 视频 / 音频一眼能分出来。 */
+.badge {
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.badge.kindOnly {
+  padding: 4px;
+  border-radius: 7px;
+}
+.badge .kindIcon {
+  display: block;
+  width: 14px;
+  height: 14px;
+  opacity: 0.9;
+}
+.assetCard .caption {
+  font-size: 14px;
+}
+#tagEditor,
+#nameEditor {
+  position: fixed;
+  z-index: 40;
+  margin: 0;
+  inset: auto;
+  border: 1px solid #3f3b4c;
+  border-radius: 16px;
+  padding: 14px;
+  background: #1b1c21;
+  color: var(--text);
+  box-shadow: 0 22px 60px #00000080;
+}
+.tagEditorHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.tagEditorHead strong {
+  font-size: 14px;
+}
+.tagEditorHead small {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+.tagEditorHead button {
+  padding: 4px;
+}
+.tagEditorList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 28px;
+  margin-bottom: 10px;
+}
+.tagEditorList .tagChip {
+  cursor: pointer;
+}
+.tagEmpty {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.tagEditorInput {
+  display: flex;
+  gap: 6px;
+}
+.tagEditorInput input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: #ffffff08;
+}
+.tagEditorInput input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.tagEditorInput .primary {
+  padding: 6px 13px;
+}
+.tagSuggest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+.tagSuggest small {
+  color: var(--muted);
+  font-size: 12px;
+  margin-right: 2px;
+}
+.workMeta {
+  padding-bottom: 14px;
+}
+.workName {
+  font-weight: 500;
+  line-height: 1.5;
+  margin-bottom: 7px;
+  word-break: break-word;
+}
+.metaEmpty {
+  color: var(--muted);
+  font-size: 12.5px;
+}
+.nameFoot {
+  display: flex;
+  margin-top: 2px;
+}
+.nameFoot .link {
+  padding: 4px 0;
+  font-size: 12.5px;
+  color: var(--accent);
+  background: none;
+  border: 0;
+}
+.nameFoot .link:disabled {
+  color: var(--muted);
+  opacity: 0.6;
+}
+.refLightboxActions {
+  display: flex;
+  gap: 6px;
+}
+@media (max-width: 680px) {
+  .refLightboxActions span {
+    display: none;
+  }
+  .refLightboxActions button {
+    padding: 6px;
+  }
+}
+.tagHint {
+  margin: 10px 0 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.5;
 }
 .job {
   background: radial-gradient(ellipse at top, #403851, #1d1d25);
@@ -302,6 +562,71 @@ main {
 .jobText small {
   color: #eee;
   font-weight: 400;
+}
+/* 生成中 / 排队中的卡片：画面底部一排操作。
+   取消 = 取消并还原当时的参数和内容，删除 = 只取消任务。 */
+.jobMedia {
+  position: relative;
+  container-type: inline-size;
+}
+.jobMedia .jobText {
+  padding-bottom: 36px;
+}
+/* 卡片被挤窄时收一收状态文字，别和底部按钮叠在一起 */
+@container (max-width: 340px) {
+  .jobText {
+    font-size: 17px;
+  }
+  .jobText .track {
+    margin: 9px 0;
+  }
+}
+@container (max-width: 260px) {
+  .jobText {
+    font-size: 14.5px;
+  }
+  .jobText small {
+    font-size: 11.5px;
+  }
+  .jobText .track {
+    margin: 6px 0;
+  }
+}
+.jobActions {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 9px;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 8px;
+  pointer-events: none;
+}
+.jobActions button {
+  pointer-events: auto;
+  background: #17181dcc;
+  border: 1px solid #ffffff12;
+  border-radius: 9px;
+  padding: 7px 17px;
+  font-size: 13.5px;
+  line-height: 1.25;
+  color: #bfbfca;
+  backdrop-filter: blur(6px);
+}
+.jobActions button:hover {
+  background: #2b2c34e6;
+  color: #fff;
+}
+/* 删除是轻警示，不是大红块 */
+.jobActions button.danger {
+  background: #3a2228b3;
+  border-color: #ff8d9726;
+  color: #e0a7ae;
+}
+.jobActions button.danger:hover {
+  background: #4a2a31e6;
+  color: #ffc7cc;
 }
 .track {
   height: 6px;
@@ -418,14 +743,16 @@ body:has(#dock.folded) #galleryScroll {
 }
 #inputs {
   gap: 7px;
-  flex: 0 0 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   max-width: 100%;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: hidden;
   scrollbar-width: thin;
 }
 .tile {
-  width: 60px;
-  height: 52px;
+  width: var(--tile);
+  height: var(--tile);
   flex: none;
   position: relative;
   border: 1px dashed #ffffff65;
@@ -440,7 +767,51 @@ body:has(#dock.folded) #galleryScroll {
   object-fit: cover;
   border-radius: 7px;
 }
-.tile span {
+/* 视频素材缩略图：封面盖住同尺寸的类型图标，封面缺失时图标顶上来。 */
+.thumbMedia {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  color: #9c96b3;
+}
+.thumbMedia .icon {
+  width: 18px;
+  height: 18px;
+}
+.thumbCover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.refChip .thumbMedia,
+[data-mention] .thumbMedia {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+.refChip .thumbMedia .icon,
+[data-mention] .thumbMedia .icon {
+  width: 13px;
+  height: 13px;
+}
+/* 素材卡片上的图标要跟着卡片放大，音频占位才不至于空一块。 */
+.cover .thumbMedia .icon {
+  width: 40px;
+  height: 40px;
+}
+.cover .thumbMedia:not(:has(.thumbCover)) {
+  background: radial-gradient(ellipse at top, #383043, #1d1d25);
+}
+.tile > span:not(.thumbMedia) {
   position: absolute;
   bottom: 0;
   left: 0;
@@ -664,6 +1035,128 @@ dialog::backdrop {
   -webkit-box-orient: vertical;
   overflow: hidden;
   margin: 8px 0;
+}
+/* 任务列表：有成品的那一条左边带一张预览缩略图，悬停静音试看，点开进播放器。 */
+.taskTop {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
+}
+.taskMeta {
+  flex: 1;
+  min-width: 0;
+}
+.taskMeta p {
+  margin: 6px 0;
+}
+.taskThumb {
+  position: relative;
+  flex: none;
+  align-self: flex-start;
+  width: clamp(120px, 44%, 176px);
+  aspect-ratio: 16/9;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #22242a;
+}
+.taskThumb img,
+.taskThumb video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.taskThumb video {
+  background: #111;
+}
+/* 排队 / 生成中：同一块位置显示「已经等了多久 / 已经跑了多久」 */
+.taskThumb.flat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  background: radial-gradient(ellipse at top, #3b3450, #1d1d25);
+}
+.taskThumb.flat > span {
+  font-size: 11.5px;
+  color: #a9a4bd;
+}
+.taskThumb.flat > b {
+  font-size: 15px;
+  font-weight: 600;
+  color: #f2f2f8;
+  font-variant-numeric: tabular-nums;
+}
+.taskBar {
+  position: absolute;
+  left: 9px;
+  right: 9px;
+  bottom: 9px;
+  height: 3px;
+  border-radius: 3px;
+  background: #ffffff26;
+  overflow: hidden;
+}
+.taskBar b {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 0.4s;
+}
+.taskPlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  background: #0000002e;
+  transition: opacity 0.2s;
+}
+.taskPlay .icon {
+  width: 22px;
+  height: 22px;
+  filter: drop-shadow(0 2px 6px #0008);
+}
+.taskThumb:has(video) .taskPlay {
+  opacity: 0;
+}
+.taskTime {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  padding: 0 4px;
+  border-radius: 5px;
+  background: #08090bcc;
+  color: #fff;
+  font-size: 11px;
+  font-style: normal;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+/* 任务列表里的操作按钮收一档：暗底、细边、浅灰字，够看见就行 */
+#drawerBody .task .wrap button {
+  background: #ffffff06;
+  border: 1px solid var(--line);
+  color: var(--muted);
+}
+#drawerBody .task .wrap button:hover {
+  background: #ffffff14;
+  border-color: #4a4b55;
+  color: #fff;
+}
+#drawerBody .task .wrap button.danger {
+  background: #ff64740f;
+  border-color: #ff8d9726;
+  color: #dda3aa;
+}
+#drawerBody .task .wrap button.danger:hover {
+  background: #ff64741f;
+  color: #ffc7cc;
 }
 .task button,
 footer button,
@@ -1002,9 +1495,8 @@ footer button {
   .compose {
     gap: 8px 4px;
   }
-  .tile {
-    width: 44px;
-    height: 40px;
+  :root {
+    --tile: 44px;
   }
   .controls {
     margin-top: 9px;
@@ -1015,9 +1507,9 @@ footer button {
     padding: 6px;
   }
   .controls .chev,
-  .controls button:not(#aiExpandBtn):not(#generate):not([data-do="settings"]):not(
-      [data-panel="settings"]
-    )
+  .controls button:not(#aiExpandBtn):not(#generate):not(#structBtn):not(
+      [data-do="settings"]
+    ):not([data-panel="settings"]):not(#seedToggle):not(#seedHistory)
     svg {
     display: none;
   }
@@ -1144,7 +1636,8 @@ main {
   scroll-padding-bottom: calc(var(--dock) + 32px);
   outline-offset: -3px;
 }
-#grid {
+#grid,
+#assetGrid {
   align-items: start;
   grid-auto-rows: max-content;
 }
@@ -1156,23 +1649,20 @@ main {
 #inputs {
   align-self: flex-end;
   align-items: center;
-  max-height: 62px;
+  max-height: calc(var(--tile) + 10px);
   overflow-y: hidden;
   scrollbar-width: thin;
 }
 .compose {
-  align-items: flex-start;
-}
-.compose [data-do="expand"] {
-  align-self: flex-start;
+  align-items: center;
 }
 .tile,
 .tile.filled {
-  height: 52px;
-  min-height: 52px;
-  max-height: 52px;
-  width: 60px;
-  flex: 0 0 60px;
+  height: var(--tile);
+  min-height: var(--tile);
+  max-height: var(--tile);
+  width: var(--tile);
+  flex: 0 0 var(--tile);
   margin: 0;
 }
 .tile img {
@@ -1219,6 +1709,7 @@ main {
   min-height: 0;
   overscroll-behavior: contain;
   scrollbar-width: thin;
+  scrollbar-gutter: stable;
   padding-top: 0;
   flex: 1;
 }
@@ -1329,16 +1820,11 @@ main {
   #galleryScroll {
     scrollbar-gutter: auto;
   }
-  .tile,
-  .tile.filled {
-    width: 44px;
-    height: 40px;
-    min-height: 40px;
-    max-height: 40px;
-    flex-basis: 44px;
+  :root {
+    --tile: 44px;
   }
   #inputs {
-    max-height: 49px;
+    max-height: calc(var(--tile) + 6px);
   }
   #popup .bar {
     top: -14px;
@@ -1428,6 +1914,358 @@ main {
 #listMenu .icon {
   width: 19px;
   height: 19px;
+}
+/* @ 面板：内容区自己滚，底部「其他来源」固定不动。 */
+#popup.mentionPanel {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px;
+  overflow: hidden;
+  max-height: min(60vh, calc(100dvh - var(--dock) - 60px));
+}
+.mentionList {
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.mentionItem {
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 11px;
+}
+.mentionItem img,
+.mentionItem .thumbMedia {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  object-fit: cover;
+}
+.mentionItem .thumbMedia .icon {
+  width: 16px;
+  height: 16px;
+}
+.mentionName {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mentionKind {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  opacity: 0.5;
+}
+.mentionEmpty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 22px 10px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.mentionEmpty .icon {
+  width: 17px;
+  height: 17px;
+}
+.mentionMore {
+  flex: none;
+  gap: 9px;
+  padding: 11px 9px 10px;
+  margin-top: 2px;
+  border-top: 1px solid #ffffff14;
+  border-radius: 0;
+  color: #d9c9ff;
+}
+.mentionMore:hover {
+  background: #b79bff1c;
+  color: #eadfff;
+}
+.mentionMore .icon {
+  width: 17px;
+  height: 17px;
+}
+.mentionMore .chev {
+  width: 14px;
+  height: 14px;
+  opacity: 0.7;
+}
+/* 「其他来源」浮层：挂 top-layer，贴在 @ 面板右侧，像右键菜单一样展开。 */
+#sourceMenu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  min-width: 232px;
+  padding: 6px;
+  background: #222329;
+  color: var(--text);
+  border: 1px solid #ffffff24;
+  border-radius: 14px;
+  box-shadow:
+    0 18px 50px #0008,
+    0 3px 10px #0004;
+}
+#sourceMenu:popover-open {
+  animation: menuIn 0.16s ease-out;
+}
+#sourceMenu button {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 11px;
+  width: 100%;
+  padding: 9px 11px;
+  border: 0;
+  border-radius: 10px;
+}
+#sourceMenu button .icon {
+  width: 19px;
+  height: 19px;
+  color: var(--accent);
+}
+#sourceMenu button:focus-visible {
+  outline: 1px solid #c8b5ff;
+  outline-offset: -2px;
+}
+#sourceMenu .srcText {
+  display: grid;
+  gap: 1px;
+  text-align: left;
+  white-space: normal;
+}
+#sourceMenu .srcText b {
+  font-size: 14px;
+  font-weight: 600;
+}
+#sourceMenu .srcText small {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+/* 素材库选择弹窗：主页的两栏画廊搬进来，选中就写进提示词。 */
+#pickLibrary {
+  width: min(1040px, 94vw);
+  /* 固定尺寸：素材多少、切换标签都不改窗口大小，只在网格内部滚动，弹窗不会跳。 */
+  height: min(680px, 82dvh);
+  padding: 0;
+  overflow: hidden;
+  border-radius: 18px;
+}
+#pickLibrary[open] {
+  display: flex;
+  flex-direction: column;
+}
+#pickLibrary .bar {
+  flex: none;
+  padding: 13px 16px;
+}
+#pickLibrary .bar h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+}
+#pickLibrary .bar .icon {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+}
+#pickLibrary .bar button {
+  gap: 6px;
+}
+.pickTools {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.pickTabs {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: #ffffff08;
+}
+.pickTabs button {
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: 9px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+.pickTabs button em {
+  font-style: normal;
+  font-size: 11px;
+  opacity: 0.65;
+}
+.pickTabs button[aria-selected="true"] {
+  background: var(--accent);
+  color: #201530;
+  font-weight: 600;
+}
+.pickTabs button .icon {
+  width: 16px;
+  height: 16px;
+}
+.pickSearch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 190px;
+  max-width: 460px;
+  margin-left: auto;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #ffffff06;
+}
+.pickSearch .icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+.pickSearch input {
+  flex: 1;
+  padding: 8px 0;
+  border: 0;
+  background: none;
+  min-width: 0;
+}
+.pickGrid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(206px, 1fr));
+  gap: 20px 18px;
+  padding: 20px 22px 26px;
+  align-content: start;
+}
+.pickGrid .empty {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 100%;
+  padding: 24px 12px;
+}
+.pickGrid .empty .icon {
+  width: 17px;
+  height: 17px;
+}
+.pickCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: left;
+  white-space: normal;
+  border-radius: 12px;
+  transition: transform 0.16s ease;
+}
+.pickCard:hover {
+  background: none;
+  transform: translateY(-2px);
+}
+/* 悬停播放的静音视频盖在封面上（和主页卡片同一套 bindHover），不挡点击。 */
+.pickCard > video {
+  /* 缩进 1px，让封面那圈边框（悬停时变紫）仍露在外面。 */
+  position: absolute;
+  top: 1px;
+  left: 1px;
+  width: calc(100% - 2px);
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: 9px;
+  background: #111;
+  pointer-events: none;
+}
+.pickArt {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border: 1px solid #ffffff14;
+  border-radius: 10px;
+  background: #25202f;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.pickArt img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.pickArt .thumbMedia .icon {
+  width: 26px;
+  height: 26px;
+}
+.pickCard:hover .pickArt {
+  border-color: var(--accent);
+  box-shadow: 0 10px 22px #00000055;
+}
+.pickKind {
+  position: absolute;
+  z-index: 2;
+  right: 6px;
+  bottom: 6px;
+  display: grid;
+  place-items: center;
+  padding: 3px;
+  border-radius: 6px;
+  background: #0f0f14c4;
+  color: #ece5ff;
+  backdrop-filter: blur(2px);
+}
+.pickKind .icon {
+  width: 13px;
+  height: 13px;
+}
+.pickLabel {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--muted);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.pickCard:hover .pickLabel {
+  color: var(--text);
+}
+@media (max-width: 720px) {
+  #pickLibrary {
+    width: 96vw;
+    height: 88dvh;
+  }
+  .pickGrid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 14px 12px;
+    padding: 16px;
+  }
+  .pickSearch {
+    order: 3;
+    flex-basis: 100%;
+  }
 }
 #filter,
 .listButton,
@@ -2270,8 +3108,8 @@ dialog::backdrop {
     max-height 0.23s ease;
 }
 #prompt.large {
-  min-height: min(310px, 32dvh);
-  max-height: min(310px, 32dvh);
+  min-height: min(430px, 46dvh);
+  max-height: min(430px, 46dvh);
 }
 #prompt.empty:before {
   content: attr(data-placeholder);
@@ -2359,17 +3197,19 @@ dialog::backdrop {
   width: 100%;
   min-width: 0;
 }
-.peekLabel {
-  font-size: 12px;
-  color: #c6c5d0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding: 9px 5px 6px;
+button.peekMedia {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  cursor: zoom-in;
+}
+button.peekMedia:hover :is(img, video) {
+  filter: brightness(0.94);
 }
 .peekActions {
   display: flex;
   gap: 4px;
+  margin-top: 9px;
 }
 .peekActions button {
   padding: 7px 8px;
@@ -2757,6 +3597,12 @@ dialog::backdrop {
   background: #1b1c21;
   overflow: hidden;
 }
+.lanCard[data-busy="1"] .lanToggle {
+  pointer-events: none;
+  cursor: progress;
+}
+.lanCard[data-busy="1"] .lanCopy,
+.lanCard[data-busy="1"] .lanRetry { pointer-events: none; }
 .lanHead {
   display: flex;
   align-items: center;
@@ -2839,7 +3685,7 @@ dialog::backdrop {
   background: #121317;
   font: 13px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
 }
-.lanAddr:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lanAddr:focus { outline: none; border-color: #5b5470; }
 .lanCopy,
 .lanRetry {
   flex: none;
@@ -2859,6 +3705,26 @@ dialog::backdrop {
   line-height: 1.5;
 }
 .lanHint { margin-bottom: 10px; }
+.lanShareRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.lanShareRow p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.lanShareRow .lanRetry {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12px;
+}
 .prefGroup { margin-top: 20px; }
 .prefGroup h3 { margin-bottom: 4px; }
 .prefGroup .field {
@@ -2871,6 +3737,9 @@ dialog::backdrop {
 .prefGroup .muted { margin-top: 8px; font-size: 12px; }
 
 /* ---------------- AI 扩写 ---------------- */
+#composer .aiChip {
+  margin-top: 10px;
+}
 .aiChip {
   display: flex;
   align-items: center;
@@ -2963,8 +3832,8 @@ dialog::backdrop {
 .aiPane textarea:focus-visible,
 .aiForm input:focus-visible,
 .aiForm select:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: none;
+  border-color: #5b5470;
 }
 .aiRow {
   padding: 12px 20px;
@@ -3397,18 +4266,25 @@ dialog::backdrop {
   width: 100%;
   margin: 0;
 }
+/* 刻度按档位下标绝对定位（内联 left），不再均分整行。
+   缩进由外层 .pRangeWrap 负责，这里不能再套一次 76px，
+   否则刻度只会挤在滑杆右半边。 */
 .pTicks {
-  display: flex;
-  justify-content: space-between;
-  width: calc(100% - 76px - var(--gap-row));
-  margin: 2px 0 0 calc(76px + var(--gap-row));
+  position: relative;
+  height: 18px;
+  width: 100%;
+  margin: 2px 0 0;
 }
 .pTicks button {
+  position: absolute;
+  top: 0;
   padding: 3px 0;
   border: 0;
   background: none;
   color: #8b8b97;
   font-size: 11.5px;
+  white-space: nowrap;
+  transform: translateX(-50%);
 }
 .pTicks button:hover {
   color: var(--text);
@@ -3457,8 +4333,8 @@ dialog::backdrop {
   font-size: 13px;
 }
 .pVal input:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: none;
+  border-color: #5b5470;
 }
 #popup .pVal #seed {
   width: 128px;
@@ -3900,4 +4776,283 @@ dialog::backdrop {
 .seedDice .diceIcon {
   width: 16px;
   height: 16px;
+}
+
+/* ---- 提示词框：占满第二行 ---- */
+.promptWrap {
+  position: relative;
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+}
+.promptWrap > #prompt {
+  width: 100%;
+}
+
+/* ---- 顶部右侧两枚图标按钮：清空（垃圾桶）与展开，和素材条同排 ---- */
+.compose > .promptClear,
+.compose > [data-do="expand"] {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--text);
+  transition:
+    background-color 0.14s,
+    opacity 0.14s;
+}
+.compose > .promptClear .icon,
+.compose > [data-do="expand"] .icon {
+  width: 19px;
+  height: 19px;
+}
+.compose > .promptClear:hover,
+.compose > [data-do="expand"]:hover {
+  background: #ffffff14;
+}
+.compose > .promptClear:disabled {
+  opacity: 0.3;
+  pointer-events: none;
+}
+.compose > .promptClear:focus-visible,
+.compose > [data-do="expand"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---- 种子：随机/固定开关 + 最近种子（挂在底部控件行，不单独占行） ---- */
+#seedBar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  /* 靠右，紧贴提交按钮，不孤立在行首 */
+  margin: 0 0 0 auto;
+}
+#seedBar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  /* 定宽：随机/固定切换时按钮不变形，整行布局不跳 */
+  width: 96px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid #ffffff24;
+  border-radius: 9px;
+  background: #ffffff08;
+  color: #c9c8d4;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color 0.14s,
+    border-color 0.14s,
+    color 0.14s;
+}
+#seedBar button:hover {
+  background: #ffffff14;
+  color: var(--text);
+}
+#seedBar button:disabled {
+  opacity: 0.4;
+}
+#seedBar .diceIcon,
+#seedBar .histIcon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+#seedToggle.on {
+  border-color: #b497ff66;
+  background: #b497ff1f;
+  color: #ded0ff;
+}
+
+/* ---- 最近种子面板 ---- */
+#popup.seedsPanel {
+  width: min(430px, 100%);
+  padding: 14px 14px 12px;
+  border-radius: 16px;
+}
+#popup.seedsPanel .bar {
+  position: static;
+  background: none;
+  padding: 0 0 8px !important;
+}
+#popup.seedsPanel .bar h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+.seedList {
+  display: grid;
+  gap: 4px;
+}
+.seedItem {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 5px 7px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: #ffffff06;
+  color: inherit;
+  text-align: left;
+}
+.seedItem:hover {
+  background: #ffffff10;
+}
+.seedItem.on {
+  border-color: #b497ff66;
+  background: #b497ff1a;
+}
+.seedItem img {
+  width: 46px;
+  height: 30px;
+  flex: none;
+  border-radius: 6px;
+  object-fit: cover;
+  background: #000;
+}
+.seedText {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+.seedText b {
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.seedText small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.seedWhen {
+  flex: none;
+  color: #85858f;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.seedEmpty {
+  margin: 0;
+  padding: 2px 2px 6px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+
+/* 生成信息里的种子操作：收成一枚小按钮 */
+#details .pVal button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border: 1px solid var(--ctl-line);
+  border-radius: 7px;
+  background: var(--ctl);
+  color: #cfced9;
+  font-size: 12px;
+  line-height: 1.2;
+}
+#details .pVal button:hover {
+  background: var(--ctl-h);
+  color: var(--text);
+}
+#details .pVal button .icon {
+  width: 13px;
+  height: 13px;
+}
+
+/* ================================================================
+   悬停气泡：全站统一的按钮名称提示（ui/tooltip.js 控制显隐、定位与补间）
+   1. 位置在按钮正下方，水平居中对齐；下方放不下时翻到按钮上方
+   2. 出现不等待（悬停即显），入场做一点上浮 + 缩放，移开做退场收尾
+   3. 小三角始终指向按钮中心，气泡被贴边挤开时也不会偏
+   淡入淡出的补间由 tooltip.js 逐帧写 inline 透明度与缩放，这里只负责
+   静态外观：底色、描边、圆角、阴影和小三角。
+   ================================================================ */
+.hoverTip {
+  position: fixed;
+  z-index: 2147483000;
+  width: max-content;
+  max-width: min(260px, calc(100vw - 24px));
+  padding: 5px 10px 6px;
+  border: 1px solid #4a4b56;
+  border-radius: 9px;
+  background: #101116f2;
+  color: #f2f2f7;
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.5;
+  letter-spacing: 0.2px;
+  text-align: center;
+  text-wrap: balance;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transform-origin: var(--arrow, 50%) 0;
+  box-shadow:
+    0 10px 26px #00000073,
+    inset 0 1px 0 #ffffff12;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+/* 指向按钮的小三角：本质是旋转 45° 的方块，只留朝外的两条边 */
+.hoverTip::before {
+  content: "";
+  position: absolute;
+  left: var(--arrow, 50%);
+  top: -5px;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  background: inherit;
+  border-top: 1px solid #4a4b56;
+  border-left: 1px solid #4a4b56;
+  border-radius: 2px 0 0 0;
+  transform: rotate(45deg);
+}
+.hoverTip.up {
+  transform-origin: var(--arrow, 50%) 100%;
+}
+.hoverTip.up::before {
+  top: auto;
+  bottom: -5px;
+  border-top: 0;
+  border-left: 0;
+  border-right: 1px solid #4a4b56;
+  border-bottom: 1px solid #4a4b56;
+  border-radius: 0 0 2px 0;
+}
+
+/* 窄屏：种子只留图标，避免挤占底部控件行 */
+@media (max-width: 760px) {
+  #seedBar button {
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  #seedBar .diceIcon,
+  #seedBar .histIcon {
+    width: 16px;
+    height: 16px;
+  }
+  #seedBar span {
+    display: none;
+  }
 }

@@ -250,6 +250,51 @@ def _utf8_prompt_args(args: list) -> list:
     return out
 
 
+def _quick_diag(env):
+    """子进程一句话都没输出就退出时，额外探一下引擎本身能不能启动。"""
+    out = []
+    for label, args in (
+        ("cmd-echo", [os.environ.get("COMSPEC", "cmd.exe"), "/c", "echo hi"]),
+        ("--version", [str(TELA_EXE), "--version"]),
+        ("tiny-render", [str(TELA_EXE), "render", "--prompt", "x", "--size", "320x320",
+                         "--frames", "1", "--audio", "none",
+                         "-o", str(LOG_DIR / "_diag_render.png")]),
+    ):
+        try:
+            r = subprocess.run(args, capture_output=True, text=True, timeout=120,
+                               env=env, cwd=str(ROOT), errors="replace")
+            text = (r.stdout or "").strip() or (r.stderr or "").strip()
+            out.append(f"{label}: rc={r.returncode} out={text[:400]!r}")
+        except Exception as exc:
+            out.append(f"{label}: EXC {type(exc).__name__}: {exc}")
+    return "\n".join(out)
+
+
+def _log_failure(cmd, env, rc, stderr_lines, stdout_lines, diag=""):
+    """把一次失败的命令与环境落到 logs/tela_fail.log，避免只剩一个退出码。"""
+    try:
+        LOG_DIR.mkdir(exist_ok=True)
+        shown = " ".join(str(c) for c in cmd)
+        if len(shown) > 900:
+            shown = shown[:900] + " …"
+        with (LOG_DIR / "tela_fail.log").open("a", encoding="utf-8") as f:
+            f.write(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} rc={rc} ===\n")
+            f.write(f"cwd: {ROOT}\ncmd: {shown}\n")
+            for key in ("TELA_MODELS", "TELA_VRAM_BUDGET", "TELA_PREVIEW_PROTO",
+                        "TELA_OUTPUT_DIR", "TELA_CACHE", "CUDA_VISIBLE_DEVICES", "TEMP"):
+                f.write(f"env {key}={env.get(key)!r}\n")
+            f.write(f"PATH={env.get('PATH','')[:600]}\n")
+            f.write(f"stderr_lines={len(stderr_lines)} stdout_lines={len(stdout_lines)}\n")
+            for line in stdout_lines[-40:]:
+                f.write("out| " + line + "\n")
+            for line in stderr_lines[-40:]:
+                f.write("err| " + line + "\n")
+            if diag:
+                f.write("--- diag ---\n" + diag + "\n")
+    except OSError:
+        pass
+
+
 def run_tela(args: list, *, timeout: int = 3600,
              on_progress: Optional[Callable[[str], None]] = None,
              cancel_flag: Optional[threading.Event] = None) -> RenderResult:
@@ -268,13 +313,15 @@ def run_tela(args: list, *, timeout: int = 3600,
     cmd = [str(TELA_EXE), "render"] + _utf8_prompt_args(args)
     t0 = time.time()
     lines = []
+    out_lines = []
     proc = None
     try:
+        env = _base_env()
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            env=_base_env(),
+            env=env,
             cwd=str(ROOT),
             text=True,
             encoding="utf-8",
@@ -299,6 +346,19 @@ def run_tela(args: list, *, timeout: int = 3600,
                             pass
             except Exception:
                 pass
+
+        def _pump_stdout():
+            # 不读 stdout 会让管道缓冲写满后阻塞子进程；顺带留下诊断线索。
+            try:
+                for line in proc.stdout:
+                    line = line.rstrip("\n")
+                    if line:
+                        out_lines.append(line)
+            except Exception:
+                pass
+
+        th_out = threading.Thread(target=_pump_stdout, daemon=True)
+        th_out.start()
 
         th = threading.Thread(target=_pump, daemon=True)
         th.start()
@@ -326,6 +386,7 @@ def run_tela(args: list, *, timeout: int = 3600,
             time.sleep(0.3)
 
         th.join(timeout=5)
+        th_out.join(timeout=2)
         # stdout 也收一下（doctor/--help 用 stdout，render 正常为空）
         try:
             if proc.stdout:
@@ -336,9 +397,17 @@ def run_tela(args: list, *, timeout: int = 3600,
         rc = proc.returncode
         tail = "\n".join(lines[-80:])
         if rc != 0:
+            diag = ""
+            if not lines and not out_lines:
+                diag = _quick_diag(env)
+            _log_failure(cmd, env, rc, lines, out_lines, diag)
+            err = f"tela 退出码 {rc}"
+            extra = tail or "\n".join(out_lines[-20:])
+            if extra:
+                err = f"{err}｜{extra.strip().splitlines()[-1][:160]}"
             return RenderResult(
                 ok=False, cmd=cmd, seconds=time.time() - t0,
-                stderr_tail=tail, error=f"tela 退出码 {rc}",
+                stderr_tail=tail or "\n".join(out_lines[-40:]), error=err,
             )
         # 成功：回填实际产出路径（tela 可能按自己的规则改了文件名）
         real = _find_output(lines)

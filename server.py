@@ -46,8 +46,8 @@ from itertools import islice
 from pathlib import Path
 from typing import Annotated, Optional
 
-from fastapi import FastAPI, File, HTTPException, Query, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
+from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -241,6 +241,157 @@ class AssetStore:
 
 
 assets = AssetStore()
+
+# 成片引用登记表：作品 id -> 素材 id。同一条成片反复引用只留一份素材，
+# 素材文件优先用硬链接（同一份数据，不额外占空间），跨盘时才退回复制。
+CITE_FILE = tr.ROOT / "config" / "cited-works.json"
+CITE_LOCK = threading.Lock()
+
+
+def cited_map():
+    try:
+        data = json.loads(CITE_FILE.read_text(encoding="utf8"))
+    except (OSError, ValueError):
+        return {}
+    return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
+
+
+def save_cited(data):
+    try:
+        CITE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        CITE_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=0), encoding="utf8")
+    except OSError:
+        pass
+
+
+TAG_FILE = tr.ROOT / "config" / "tags.json"
+
+
+class TagStore:
+    """作品与素材的自定义标签：id -> [标签]，只存在本机 config/tags.json。"""
+
+    SCOPES = ("works", "assets")
+    LIMIT = 12
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._data = self._read()
+
+    @staticmethod
+    def _read():
+        try:
+            raw = json.loads(TAG_FILE.read_text(encoding="utf8"))
+        except (OSError, ValueError):
+            raw = {}
+        out = {}
+        for scope in TagStore.SCOPES:
+            group = raw.get(scope) if isinstance(raw, dict) else None
+            out[scope] = {}
+            if isinstance(group, dict):
+                for key, value in group.items():
+                    if isinstance(value, list):
+                        names = [str(t) for t in value if str(t).strip()]
+                        if names:
+                            out[scope][str(key)] = names[: TagStore.LIMIT]
+        return out
+
+    @staticmethod
+    def clean(items):
+        out = []
+        for item in items:
+            name = " ".join(str(item).split()).lstrip("#")[:16]
+            if name and name not in out:
+                out.append(name)
+        return out[: TagStore.LIMIT]
+
+    def all(self):
+        with self._lock:
+            return {scope: {key: list(value) for key, value in group.items()}
+                    for scope, group in self._data.items()}
+
+    def set(self, scope, key, items):
+        if scope not in self.SCOPES:
+            raise HTTPException(400, "标签类型无效")
+        if not key:
+            raise HTTPException(400, "缺少对象编号")
+        names = self.clean(items)
+        with self._lock:
+            group = self._data[scope]
+            if names:
+                group[key] = names
+            else:
+                group.pop(key, None)
+            TAG_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = TAG_FILE.with_name(TAG_FILE.name + ".tmp")
+            tmp.write_text(json.dumps(self._data, ensure_ascii=False, indent=1), encoding="utf8")
+            tmp.replace(TAG_FILE)
+            return {s: {k: list(v) for k, v in g.items()} for s, g in self._data.items()}
+
+
+tags = TagStore()
+
+
+NAME_FILE = tr.ROOT / "config" / "names.json"
+
+
+class NameStore:
+    """作品与素材的自定义名字：id -> 名字，只存在本机 config/names.json。
+
+    不改磁盘上的文件名，只覆盖界面显示，所以下载、引用、回收站都不受影响。
+    """
+
+    SCOPES = ("works", "assets")
+    LIMIT = 40
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._data = self._read()
+
+    @staticmethod
+    def _read():
+        try:
+            raw = json.loads(NAME_FILE.read_text(encoding="utf8"))
+        except (OSError, ValueError):
+            raw = {}
+        out = {}
+        for scope in NameStore.SCOPES:
+            group = raw.get(scope) if isinstance(raw, dict) else None
+            out[scope] = {
+                str(key): str(value)[: NameStore.LIMIT]
+                for key, value in (group or {}).items()
+                if isinstance(value, str) and value.strip()
+            } if isinstance(group, dict) else {}
+        return out
+
+    @staticmethod
+    def clean(name):
+        text = "".join(ch for ch in str(name) if ch.isprintable())
+        return " ".join(text.split())[: NameStore.LIMIT]
+
+    def all(self):
+        with self._lock:
+            return {scope: dict(group) for scope, group in self._data.items()}
+
+    def set(self, scope, key, name):
+        if scope not in self.SCOPES:
+            raise HTTPException(400, "名字类型无效")
+        if not key:
+            raise HTTPException(400, "缺少对象编号")
+        clean = self.clean(name)
+        with self._lock:
+            group = self._data[scope]
+            if clean:
+                group[key] = clean
+            else:
+                group.pop(key, None)
+            NAME_FILE.parent.mkdir(parents=True, exist_ok=True)
+            tmp = NAME_FILE.with_name(NAME_FILE.name + ".tmp")
+            tmp.write_text(json.dumps(self._data, ensure_ascii=False, indent=1), encoding="utf8")
+            tmp.replace(NAME_FILE)
+            return {s: dict(g) for s, g in self._data.items()}
+
+
+names = NameStore()
 
 
 # ================================================================ 任务队列
@@ -498,8 +649,13 @@ class Queue:
     def _snapshot(self, tid: str):
         t = self._tasks.get(tid)
         rec = t.to_dict() if t else self._archive.get(tid)
-        if rec is not None:
-            return dict(rec, output_available=output_available(rec))
+        if rec is None:
+            return None
+        rec = dict(rec, output_available=output_available(rec))
+        # 队首的排队任务：界面用它显示「下一个生成」，插队后立刻能看到变化。
+        if t is not None and t.status == "queued" and tid in self._queue:
+            rec["queue_rank"] = self._queue.index(tid)
+        return rec
 
     def detail(self, tid: str):
         with self._lock:
@@ -547,13 +703,33 @@ class Queue:
             if t.status == "queued":
                 t.status = "cancelled"
                 t.finished = time.time()
-                self._queue.remove(tid)
+                if tid in self._queue:      # 预检中的任务可能已被挪走
+                    self._queue.remove(tid)
+                t.cancel.set()
                 self._finish(t)
                 return True
             if t.status == "running":
                 t.cancel.set()
                 return True
         return False
+
+    def jump(self, tid: str) -> str:
+        """插队：把排队中的任务挪到队首，当前任务结束后先跑它。
+        返回错误文案，空字符串表示成功。"""
+        with self._lock:
+            t = self._tasks.get(tid)
+            if not t:
+                return "任务不存在"
+            if t.status != "queued" or tid not in self._queue:
+                return "任务已经开始，无法插队"
+            if t.params.get("idle_minutes") or t.scheduled_at > time.time():
+                return "定时或闲时任务不能插队，请先把开始时间改成「立即」"
+            if self._queue[0] == tid:
+                return ""
+            self._queue.remove(tid)
+            self._queue.insert(0, tid)
+            self._persist()
+            return ""
 
     def _prepare(self, t, gpu):
         """Run outside the queue lock. A reschedule replaces the state token."""
@@ -800,6 +976,52 @@ if __name__ == "__main__" and sys.platform == "win32" and Path(__file__).with_na
 queue = Queue()
 listen_host = "127.0.0.1"
 
+# 局域网访问是运行期状态，改开关不需要重启进程：
+#   本机 / 局域网 / 主站共享 三档只影响「谁能访问」和「主站接口要不要密钥」，
+#   端口绑定在启动时决定，只有「只绑了本机地址却要开放局域网」才需要重启。
+access = {"mode": None}
+LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost", "0.0.0.0"}
+_own_addresses = {"at": 0.0, "set": set()}
+
+
+def own_addresses():
+    """本机自己的网卡地址：用 192.168.x.x 打开工作台时客户端 IP 就是它，不能当成外网。"""
+    if time.time() - _own_addresses["at"] > 30 or not _own_addresses["set"]:
+        try:
+            import shared_worker
+            _own_addresses["set"] = set(shared_worker.lan_addresses())
+        except Exception:
+            _own_addresses["set"] = set()
+        _own_addresses["at"] = time.time()
+    return _own_addresses["set"]
+
+
+def access_mode():
+    if access["mode"] is None:
+        mode = "local"
+        if listen_host not in ("127.0.0.1", "localhost"):
+            try:
+                import shared_worker
+                mode = shared_worker.read_mode()
+            except Exception:
+                mode = "lan"
+        access["mode"] = mode
+    return access["mode"]
+
+
+def sharing():
+    return access_mode() == "lan-share"
+
+
+@app.middleware("http")
+async def lan_gate(request: Request, call_next):
+    """本机模式只接受这台电脑发起的请求；局域网与主站共享放行整个网段。"""
+    if access_mode() == "local":
+        host = (request.client.host if request.client else "") or ""
+        if host not in LOCAL_HOSTS and host not in own_addresses():
+            return JSONResponse({"detail": "局域网访问已关闭"}, status_code=403)
+    return await call_next(request)
+
 
 # ================================================================ 请求模型
 
@@ -908,6 +1130,80 @@ def list_assets():
     return {"assets": assets.list()}
 
 
+@app.get("/api/tags")
+def read_tags():
+    return tags.all()
+
+
+class TagEdit(BaseModel):
+    scope: str
+    id: str
+    tags: list[str] = []
+
+
+@app.post("/api/tags")
+def write_tags(req: TagEdit):
+    return tags.set(req.scope, req.id, req.tags)
+
+
+@app.get("/api/names")
+def read_names():
+    return names.all()
+
+
+class NameEdit(BaseModel):
+    scope: str
+    id: str
+    name: str = ""
+
+
+@app.post("/api/names")
+def write_names(req: NameEdit):
+    return names.set(req.scope, req.id, req.name)
+
+
+class WorkCite(BaseModel):
+    id: str
+
+
+@app.post("/api/assets/from-work")
+def asset_from_work(req: WorkCite):
+    """把一条成片登记成素材，供提示词引用。
+
+    同一条成片只登记一次：已经在素材库里就直接复用，不再复制一份；
+    新建时优先硬链接到成片（同一个 inode，不重复占磁盘），跨盘才复制。
+    """
+    record = next((row for row in history_records() if row.get("id") == req.id), None)
+    if not record or not output_available(record):
+        raise HTTPException(404, "找不到这条作品的成片文件，可能已移入回收站")
+    src = Path(record["result"]["path"])
+    if src.parent.resolve() != OUTPUT_DIR.resolve() or src.suffix.lower() != ".mp4":
+        raise HTTPException(409, "成片路径异常")
+    with CITE_LOCK:
+        cited = cited_map()
+        existing = assets.get(cited.get(req.id))
+        if existing:
+            return {"asset": existing, "all": assets.list(), "reused": True}
+        params = record.get("params") or {}
+        text = " ".join(str(params.get("original_prompt") or params.get("prompt") or "").split())
+        label = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", text)[:24].strip() or "成片"
+        stem = f"{int(time.time()*1000)}_{uuid.uuid4().hex[:6]}"
+        dst = UPLOAD_DIR / f"{stem}.mp4"
+        try:
+            os.link(src, dst)
+            # 硬链接继承的是成片的旧时间戳，会让新素材按「上传时间」排到中间、
+            # 把已有素材的编号整体顶走；这里统一盖上引用时间，编号和排序才和以前一致。
+            os.utime(dst, None)
+        except OSError:
+            shutil.copyfile(src, dst)
+        item = assets.add(dst, label + ".mp4")
+        # 素材被移进回收站或删掉后，登记表里的旧 id 不再复用。
+        cited = {k: v for k, v in cited.items() if assets.get(v)}
+        cited[req.id] = item["id"]
+        save_cited(cited)
+    return {"asset": item, "all": assets.list(), "reused": False}
+
+
 @app.post("/api/assets")
 async def upload(files: list[UploadFile] = File(...)):
     out = []
@@ -932,6 +1228,11 @@ def del_asset(aid: str):
                 raise HTTPException(409, "任务正在使用这份素材")
         if not assets.remove(aid):
             raise HTTPException(404, "素材不存在")
+        with CITE_LOCK:
+            cited = cited_map()
+            left = {k: v for k, v in cited.items() if v != aid}
+            if left != cited:
+                save_cited(left)
     return {"ok": True, "all": assets.list()}
 
 
@@ -1351,9 +1652,7 @@ class LanModeReq(BaseModel):
 
 @app.post("/api/lan-mode")
 def set_lan_mode(req: LanModeReq):
-    """切换局域网访问模式：写盘后由独立进程重启后台，页面轮询到恢复后刷新。"""
-    if sys.platform != "win32" or not Path(__file__).with_name("switch_mode.py").is_file():
-        raise HTTPException(400, "当前系统不支持在工作台内切换局域网模式，请用启动参数")
+    """切换局域网访问模式。运行期即时生效，只有需要重新绑定端口时才重启后台。"""
     import shared_worker as worker
     with queue._lock:
         running = [t for t in queue._tasks.values() if t.status == "running"]
@@ -1363,12 +1662,18 @@ def set_lan_mode(req: LanModeReq):
         worker.write_mode(req.mode)
     except OSError as exc:
         raise HTTPException(500, f"写入局域网模式失败: {exc}") from exc
-    subprocess.Popen([sys.executable, "-X", "utf8", "switch_mode.py", req.mode],
-                     cwd=str(tr.ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                     stderr=subprocess.DEVNULL,
-                     creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
-    threading.Timer(0.8, lambda: os._exit(0)).start()
-    return {"ok": True, "mode": req.mode, "restarting": True}
+    # 只绑了本机地址却要开放局域网：必须换监听地址，只能重启进程。
+    if req.mode != "local" and listen_host not in ("0.0.0.0", "::"):
+        if sys.platform != "win32" or not Path(__file__).with_name("switch_mode.py").is_file():
+            raise HTTPException(400, "当前启动方式只监听了本机地址，请用 start.bat 重新启动后再开启局域网")
+        subprocess.Popen([sys.executable, "-X", "utf8", "switch_mode.py", req.mode],
+                         cwd=str(tr.ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL,
+                         creationflags=subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+        threading.Timer(0.8, lambda: os._exit(0)).start()
+        return {"ok": True, "mode": req.mode, "restarting": True}
+    access["mode"] = req.mode
+    return {"ok": True, "mode": req.mode, "restarting": False}
 
 
 @app.post("/api/tasks/{tid}/reschedule")
@@ -1414,6 +1719,15 @@ def task_detail(tid: str):
 def cancel(tid: str):
     if not queue.cancel(tid):
         raise HTTPException(400, "无法取消（任务已结束或不存在）")
+    return {"ok": True}
+
+
+@app.post("/api/tasks/{tid}/jump")
+def jump(tid: str):
+    """排队中的任务插队：挪到队首，当前任务结束后立刻开始。"""
+    error = queue.jump(tid)
+    if error:
+        raise HTTPException(400, error)
     return {"ok": True}
 
 
@@ -1476,6 +1790,21 @@ def video_cover(name: str):
     try:
         return FileResponse(posters.cover(path, tr.TELA_EXE.parent, OUTPUT_DIR / ".covers"),
                             headers={"Cache-Control":"private, max-age=86400"})
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        raise HTTPException(422, "无法提取封面") from exc
+
+
+@app.get("/files/cover/asset/{name}")
+def asset_cover(name: str):
+    """素材库里视频的封面，生成一次后缓存在 uploads/.covers。"""
+    if Path(name).name != name or ":" in name or kind_of(name) != "video":
+        raise HTTPException(400, "非法文件名")
+    path = UPLOAD_DIR / name
+    if not path.is_file():
+        raise HTTPException(404, "视频不存在")
+    try:
+        return FileResponse(posters.cover(path, tr.TELA_EXE.parent, UPLOAD_DIR / ".covers"),
+                            headers={"Cache-Control": "private, max-age=86400"})
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         raise HTTPException(422, "无法提取封面") from exc
 

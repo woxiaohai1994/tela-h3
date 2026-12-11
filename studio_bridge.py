@@ -8,11 +8,26 @@ from pydantic import ValidationError
 
 external_id = ContextVar("studio_task", default=None)
 lock = threading.Lock()
+lan_lock = threading.Lock()
+lan_cache = {"at": 0.0, "port": None, "urls": []}
 keyfile = Path.home()/".tela-studio-key"
 lan_share = os.getenv("TELA_STUDIO_LAN_SHARE") == "1"
+owner = None
+
+
+def share_on():
+    """主站共享是运行期开关：优先看工作台当前模式，取不到才退回启动参数。"""
+    probe = getattr(owner, "sharing", None)
+    if callable(probe):
+        try:
+            return bool(probe())
+        except Exception:
+            return lan_share
+    return lan_share
+
 
 def authorize(x_local_video_key: str = Header("")):
-    if lan_share:
+    if share_on():
         return
     key = os.getenv("MINIMAX_H3_LOCAL_KEY")
     if not key and keyfile.is_file():
@@ -59,6 +74,8 @@ def summary(q, *, internal=False):
                     deferred=len(deferred))
 
 def install(s):
+    global owner
+    owner = s
     api = APIRouter(prefix="/integration/v1", dependencies=[Depends(authorize)])
     q = s.queue
 
@@ -70,7 +87,23 @@ def install(s):
     def share_status(request: Request):
         from shared_worker import listening_lan_urls
         port = (request.scope.get("server") or (None,8080))[1]
-        return dict(enabled=lan_share, addresses=listening_lan_urls(port) if lan_share else [])
+        probe = getattr(s, "access_mode", None)
+        mode = probe() if callable(probe) else (
+            "lan-share" if lan_share
+            else "lan" if getattr(s, "listen_host", "127.0.0.1") == "0.0.0.0" else "local")
+        if mode == "local":
+            return dict(enabled=False, shared=False, mode="local", addresses=[])
+        # Adapter probing costs a PowerShell launch; keep the last good result
+        # briefly so reopening the drawer does not stall on every request.
+        with lan_lock:
+            if (time.time() - lan_cache["at"] < 20 and lan_cache["urls"]
+                    and lan_cache["port"] == port):
+                return dict(enabled=True, shared=share_on(), mode=mode,
+                            addresses=list(lan_cache["urls"]))
+            urls = listening_lan_urls(port)
+            if urls:
+                lan_cache["urls"], lan_cache["at"], lan_cache["port"] = urls, time.time(), port
+            return dict(enabled=True, shared=share_on(), mode=mode, addresses=urls)
 
     @api.get("/queue")
     def queue_info():
@@ -88,7 +121,7 @@ def install(s):
     @api.get("/capabilities")
     def capabilities():
         hw = s.hw.installed(s.tr.MODELS_DIR,s.tr.GPU)
-        return dict(version=1,lan_share=lan_share,ready=not hw["missing"] and any(hw["models"].values()),
+        return dict(version=1,lan_share=share_on(),ready=not hw["missing"] and any(hw["models"].values()),
                     models=hw["models"],adapters=hw["adapters"],sizes=s.tr.SIZE_PRESETS,
                     frames=s.tr.VALID_FRAMES,edit_frames=s.continuation.RENDER_STOPS,
                     timeline_frames=True,edge_range=True,whole_edit=True,ref2va_turbo=bool(s.hw.reference_turbo(hw)),
@@ -133,7 +166,8 @@ def install(s):
         r=record(tid)
         p=r["params"]
         return dict(id=tid,status=r["status"],progress=(r.get("prog") or {}).get("pct",0),
-                    executedPrompt=p.get("prompt"),error="本地生成失败，请在 Tela 查看任务",
+                    executedPrompt=p.get("prompt"),
+                    error="本地生成失败，请在 Tela 查看任务" if r["status"]=="failed" else None,
                     **{k:p.get(k) for k in ("frames","size","family","lora","fidelity","seed")})
 
     @api.post("/tasks/{tid}/cancel")
