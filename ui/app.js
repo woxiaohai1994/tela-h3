@@ -2384,7 +2384,7 @@ function show(t) {
   if (!viewer.open) viewer.showModal();
   $("#download").href = t.result.url;
   const durSec = (
-    (p.duration_us ? p.duration_us / 1e6 : (p.total_frames || p.frames) / 24) || 0
+    (p.duration_us ? p.duration_us / 1e6 : Math.max(0, ((p.total_frames || p.frames) - 1) / 24)) || 0
   ).toFixed(2);
   const modelName = String((opts.checkpoint || [])[0] || "").replace(/\.safetensors$/, "");
   // 参数表里已经呈现的引擎项不再重复列进「引擎参数」
