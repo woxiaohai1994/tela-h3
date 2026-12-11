@@ -474,8 +474,23 @@ body:has(#dock.folded) #galleryScroll {
   padding: 0 7px;
 }
 #generate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
   min-height: 42px;
-  font-size: 16px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+#generate .filmPlay {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  opacity: 0.95;
+}
+#generate span {
+  white-space: nowrap;
 }
 /* 时机 + 生成拼成一枚按钮：左侧时机狭窄，右侧主操作填充 */
 .submitPair {
@@ -1000,7 +1015,10 @@ footer button {
     padding: 6px;
   }
   .controls .chev,
-  .controls button:not(#aiExpandBtn):not([data-do="settings"]):not([data-panel="settings"]) svg {
+  .controls button:not(#aiExpandBtn):not(#generate):not([data-do="settings"]):not(
+      [data-panel="settings"]
+    )
+    svg {
     display: none;
   }
   #generate {
@@ -3817,12 +3835,64 @@ dialog::backdrop {
   color: var(--text);
 }
 
-/* ---- 随机种子：模式分段 + 数值行 ---- */
+/* ---- 随机种子：固定/随机 + 种子框，三项一排 ---- */
+.seedSeg {
+  flex: none;
+}
 .seedSeg > button {
-  padding: 0 6px;
+  flex: 0 0 auto;
+  padding: 0 8px;
   font-size: 12.5px;
+}
+.seedField {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* 骰子压在输入框里，不占横向空间；高度与左侧分段容器对齐 */
+#popup .pVal .seedField #seed {
+  width: 100%;
+  height: 38px;
+  padding-right: 32px;
+  border-radius: var(--r2);
 }
 #popup .pVal #seed:disabled {
   color: #8b8b97;
   cursor: default;
+}
+.seedDice {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: #adadba;
+  transform: translateY(-50%);
+  transition:
+    background-color 0.14s,
+    color 0.14s;
+}
+.seedDice:hover {
+  background: #ffffff14;
+  color: var(--text);
+}
+.seedDice:active {
+  background: #ffffff22;
+}
+.seedDice:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.seedDice .diceIcon {
+  width: 16px;
+  height: 16px;
 }

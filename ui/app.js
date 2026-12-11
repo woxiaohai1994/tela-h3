@@ -11,6 +11,27 @@ const esc = (x) =>
 const icon = (n, cls = "") =>
   `<svg class="icon ${cls}" aria-hidden="true"><use href="/ui/icons.svg#${n}"/></svg>`;
 all("[data-i]").forEach((el) => (el.outerHTML = icon(el.dataset.i)));
+// 骰子与「电影 + 播放」都是手写 SVG：不用 emoji 或字体图标，各浏览器渲染一致。
+const DICE_SVG =
+  '<svg class="diceIcon" viewBox="0 0 16 16" aria-hidden="true">' +
+  '<rect x="2.4" y="2.4" width="11.2" height="11.2" rx="2.8" fill="none" stroke="currentColor" stroke-width="1.5"/>' +
+  '<circle cx="5.9" cy="5.9" r="1.15" fill="currentColor"/>' +
+  '<circle cx="10.1" cy="5.9" r="1.15" fill="currentColor"/>' +
+  '<circle cx="8" cy="8" r="1.15" fill="currentColor"/>' +
+  '<circle cx="5.9" cy="10.1" r="1.15" fill="currentColor"/>' +
+  '<circle cx="10.1" cy="10.1" r="1.15" fill="currentColor"/>' +
+  "</svg>";
+const FILM_PLAY_SVG =
+  '<svg class="filmPlay" viewBox="0 0 24 24" aria-hidden="true">' +
+  '<rect x="2" y="5.2" width="20" height="13.6" rx="3" fill="none" stroke="currentColor" stroke-width="1.7"/>' +
+  '<rect x="4.3" y="7.6" width="1.7" height="1.9" rx="0.55" fill="currentColor"/>' +
+  '<rect x="4.3" y="11.05" width="1.7" height="1.9" rx="0.55" fill="currentColor"/>' +
+  '<rect x="4.3" y="14.5" width="1.7" height="1.9" rx="0.55" fill="currentColor"/>' +
+  '<rect x="18" y="7.6" width="1.7" height="1.9" rx="0.55" fill="currentColor"/>' +
+  '<rect x="18" y="11.05" width="1.7" height="1.9" rx="0.55" fill="currentColor"/>' +
+  '<rect x="18" y="14.5" width="1.7" height="1.9" rx="0.55" fill="currentColor"/>' +
+  '<path d="M10.4 8.9 16.2 12l-5.8 3.1z" fill="currentColor"/>' +
+  "</svg>";
 const btn = (act, label, title = "", cls = "") =>
   `<button data-do="${act}" title="${esc(title)}" class="${cls}">${label}</button>`;
 const ib = (act, n, title) => btn(act, icon(n), title);
@@ -90,8 +111,8 @@ const defaults = {
   audio: "none",
   family:{},
   fidelity: "fast",
-  speed: { t2v: "turbo4", ref2va: "pika_ref2va", fl2va: "turbo4" },
-  samplingVersion: 1,
+  speed: { t2v: "turbo4", ref2va: "turbo4", fl2va: "turbo4" },
+  samplingVersion: 2,
   audioVersion: 1,
   seed: "",
   seedMode: "random",
@@ -100,10 +121,10 @@ const defaults = {
 const storedConfig = storage("config", {});
 let cfg = { ...structuredClone(defaults), ...storedConfig, batch: 1 },
   prefs = { hover: true, loop: false, ...storage("prefs", {}) };
-// Older configs saved the default and manual choices in the same field.
-if (!storedConfig.samplingVersion && cfg.speed.fl2va === "turbo8") {
-  cfg.speed.fl2va = defaults.speed.fl2va;
-}
+// 采样方案默认改成 4 步：旧配置一次性回到 4 步，之后手选过的保留。
+if ((storedConfig.samplingVersion || 0) < 2) cfg.speed = structuredClone(defaults.speed);
+// 老的「随机一次」并进「固定」：值不变，点骰子才换，行为一致。
+if (cfg.seedMode === "once") cfg.seedMode = "fixed";
 // 老配置里填过种子的，视为「固定」，保持原来的可复现行为。
 if (!storedConfig.seedMode && storedConfig.seed) cfg.seedMode = "fixed";
 // 声音默认改为静音：老配置里的 generate 视为默认值，重置一次，之后手动选择才保留。
@@ -176,10 +197,10 @@ const ids = (p) =>
   p.mode === "fl2va"
     ? [p.first_frame, p.last_frame].filter(Boolean)
     : p.refs || [];
-// 种子三态：随机（每次都换）/ 固定（始终用这个值）/ 随机一次（换一次后不再变）。
+// 种子两种模式：随机（每次生成都换）/ 固定（始终用框里的值，点骰子才换）。
 const newSeed = () => Math.floor(Math.random() * 2147483647);
 function seedModeValue() {
-  return ["random", "fixed", "once"].includes(cfg.seedMode) ? cfg.seedMode : "random";
+  return cfg.seedMode === "fixed" ? "fixed" : "random";
 }
 function seedFor() {
   if (seedModeValue() === "random") return -1;
@@ -654,13 +675,16 @@ function controls() {
     esc(planLabel()) +
     icon("chevron-down", "chev");
   $("#plan").classList.toggle("on", schedule !== "now");
-  $("#generate").textContent =
-    (schedule === "now" ? "生成" : "加入队列") +
-    (cfg.batch > 1 ? " ×" + cfg.batch : "") +
-    " ↑";
+  paintGenerate();
   $("#generate").disabled = busy || uploading || sizePending;
   resizePrompt();
   timing();
+}
+// 主按钮文案：胶片框 + 播放键，让主操作更像「出片」而不是提交表单。
+function paintGenerate() {
+  const text =
+    (schedule === "now" ? "生成" : "加入队列") + (cfg.batch > 1 ? " ×" + cfg.batch : "");
+  $("#generate").innerHTML = `${FILM_PLAY_SVG}<span>${esc(text)}</span>`;
 }
 /* ---- 面板设计语言：两处面板共用同一套行/分段/说明组件 ---- */
 const pCap = (label, tail = "") =>
@@ -857,8 +881,8 @@ function audioPanel() {
   return pRow(
     "声音",
     seg([
-      ["audio", "generate", "生成声音", on],
       ["audio", "none", "静音", !on],
+      ["audio", "generate", "生成声音", on],
     ]),
   );
 }
@@ -911,21 +935,19 @@ function syncQualityChoices(root = $("#popup"), {family, speed, fidelity} = mode
   }
 }
 function seedSection() {
-  const m = seedModeValue(), auto = m === "random";
-  return (
-    pRow(
-      "随机种子",
-      seg([
-        ["seedMode", "random", "随机", m === "random"],
-        ["seedMode", "fixed", "固定", m === "fixed"],
-        ["seedMode", "once", "随机一次", m === "once"],
-      ], "seedSeg"),
-    ) +
-    `<div class="pRow"><span class="pKey">种子</span><div class="pVal">` +
-    `<input id="seed" type="number" min="0" max="2147483647"${auto ? " disabled" : ""}` +
-    ` placeholder="${auto ? "每次生成自动更换" : "0 – 2147483647"}" value="${esc(auto ? "" : cfg.seed)}">` +
-    (auto ? "" : `<button data-do="random" class="pBtn" title="换一个种子">换一个</button>`) +
-    `</div></div>`
+  const m = seedModeValue(), fixed = m === "fixed";
+  return pRow(
+    "随机种子",
+    seg([
+      ["seedMode", "fixed", "固定", fixed],
+      ["seedMode", "random", "随机", !fixed],
+    ], "seedSeg") +
+      `<div class="seedField">` +
+      `<input id="seed" type="number" min="0" max="2147483647" inputmode="numeric"` +
+      `${fixed ? "" : " disabled"} placeholder="${fixed ? "0 – 2147483647" : "每次随机"}"` +
+      ` value="${esc(fixed ? cfg.seed || "" : "")}">` +
+      `<button type="button" class="seedDice" data-do="random" title="换一个种子" aria-label="换一个种子">${DICE_SVG}</button>` +
+      `</div>`,
   );
 }
 function advanced() {
@@ -1030,7 +1052,7 @@ function setSize(w, h) {
 }
 function setChoice(k, v) {
   if (k === "seedMode") {
-    cfg.seedMode = ["random", "fixed", "once"].includes(v) ? v : "random";
+    cfg.seedMode = v === "fixed" ? "fixed" : "random";
     // 切到需要「当前种子」的模式时，没有值就先摇一个，免得第一发生成还是随机。
     if (cfg.seedMode !== "random" && cfg.seed === "") cfg.seed = String(newSeed());
     save("config", cfg);
@@ -1393,11 +1415,6 @@ async function submit() {
   if (sizePending) throw Error("正在读取参考画幅");
   if (uploading) throw Error("素材正在上传，请稍候");
   if (busy) return;
-  // 随机一次：第一次生成时定格种子，之后一直用它，直到手动换一个。
-  if (seedModeValue() === "once" && cfg.seed === "") {
-    cfg.seed = String(newSeed());
-    save("config", cfg);
-  }
   if (seedModeValue() === "fixed" && seedFor() < 0)
     throw Error("固定种子模式请填写 0 至 2147483647 的整数");
   const p = params();
@@ -2937,12 +2954,22 @@ async function action(a, el) {
       break;
 
     case "random": {
-      // 换一个种子：固定/随机一次模式下手动摇一个新值
-      cfg.seed = String(newSeed());
-      const input = $("#seed");
-      if (input) input.value = cfg.seed;
+      // 骰子：摇一个种子。随机模式下顺手锁成「固定」，否则这个值根本不会被使用。
+      const v = String(newSeed());
+      const wasRandom = seedModeValue() === "random";
+      cfg.seed = v;
+      if (wasRandom) cfg.seedMode = "fixed";
       save("config", cfg);
-      toast("已换种子 " + cfg.seed);
+      if (wasRandom) {
+        controls();
+        popup("settings", true);
+        const adv = $("#advanced");
+        if (adv) adv.open = true;
+      } else {
+        const input = $("#seed");
+        if (input) input.value = v;
+      }
+      toast((wasRandom ? "已取种子 " + v + "，切到固定" : "已换种子 " + v));
       break;
     }
     case "clear":
@@ -3185,10 +3212,7 @@ document.addEventListener("input", (e) => {
   }
   if (e.target.id === "batch") {
     cfg.batch = +e.target.value;
-    $("#generate").textContent =
-      (schedule === "now" ? "生成" : "加入队列") +
-      (cfg.batch > 1 ? " ×" + cfg.batch : "") +
-      " ↑";
+    paintGenerate();
     timing();
   }
 });
