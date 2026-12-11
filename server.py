@@ -26,6 +26,7 @@ import prompt_format
 import prompt_ai
 import hardware as hw
 import runtime_estimator as runtime
+import vram_plan as vp
 import logging
 import os
 try:
@@ -853,6 +854,13 @@ class Queue:
             finally:
                 tr.studio_reserve.reset(budget_token)
             t.finished = time.time()
+            if res.plan:
+                # 这一单到底给了多少显存、有没有分段、超时给了多久——留档可查
+                t.params["vram_plan"] = {
+                    k: res.plan.get(k) for k in
+                    ("budget_mb", "free_mb", "act_mb", "window_frames", "windows",
+                     "expect_s", "timeout_s", "rough", "gpu_error")
+                }
             out = res.out_path
             if res.ok and out and Path(out).exists():
                 p = Path(out)
@@ -894,7 +902,28 @@ class Queue:
         t.record_runtime()
 
     def _dispatch(self, t: Task, on_line) -> tr.RenderResult:
-        p = t.params
+        """失败自愈：OOM、超时、步速异常都换一档重来。
+
+        降档顺序对画面伤害最小：先不动画面（少给显存 / 分段），最后才降分辨率。
+        用户取消、参数错误这类失败不重试。
+        """
+        plans = vp.attempts(t.params) if t.mode in ("t2v", "ref2va", "fl2va") else [{}]
+        last = None
+        for i, patch in enumerate(plans):
+            if i:
+                t.logs.append(f"[retry] 第 {i+1} 次尝试：{patch}")
+                t.progress = f"降档重试（第 {i+1} 次）"
+            supply = dict(t.params, **patch)
+            last = self._dispatch_once(t, supply, on_line)
+            if last.ok:
+                if patch:
+                    t.params.update(patch)
+                return last
+            if not vp.retryable(last.error):
+                return last
+        return last
+
+    def _dispatch_once(self, t: Task, p: dict, on_line) -> tr.RenderResult:
         kw = {"on_progress": on_line, "cancel_flag": t.cancel, "family":p.get("family")}
         mode = t.mode
 
@@ -1058,6 +1087,7 @@ class ExpandPromptReq(BaseModel):
     size: Optional[list] = None
     refs: list = []
     previous: Optional[str] = None
+    previous_draft: Optional[str] = None
     include_previous: bool = False
     provider: Optional[str] = None
 
@@ -1282,7 +1312,8 @@ def prompt_expand(req: ExpandPromptReq):
     try:
         return prompt_ai.expand(
             req.draft, mode=req.mode, seconds=req.seconds, size=req.size, refs=kinds,
-            previous=req.previous, include_previous=req.include_previous,
+            previous=req.previous, previous_draft=req.previous_draft,
+            include_previous=req.include_previous,
             provider=req.provider)
     except prompt_ai.ExpandError as e:
         raise HTTPException(400, str(e))

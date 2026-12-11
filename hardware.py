@@ -63,7 +63,13 @@ def budget(mb):
 
 
 def free_target(mb):
-    return min(20480, int(mb*0.80))
+    """定时任务开跑前要求的最低可用显存。
+
+    真正决定这一单预算的是开跑那一刻的实时 free（见 vram_plan），
+    这里只拦"别的程序正占着卡在干活"，不再死等总量的 80%——
+    被占 6G 时 80% 永远等不到，任务会排一晚上不动。
+    """
+    return min(8192, max(6144, int(mb * 0.5)))
 
 
 def checkpoint(mode, family):

@@ -25,6 +25,7 @@ import sys
 import threading
 import time
 import uuid
+import vram_plan as vp
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional
@@ -155,6 +156,7 @@ class RenderResult:
     seconds: float = 0.0
     stderr_tail: str = ""
     error: str = ""
+    plan: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -164,6 +166,7 @@ class RenderResult:
             "seconds": round(self.seconds, 2),
             "stderr_tail": self.stderr_tail[-4000:],
             "error": self.error,
+            "plan": self.plan,
         }
 
 
@@ -189,9 +192,18 @@ def studio_budget(free_mb, reserve_mb, configured):
     return str(limit) + "mb"
 
 
-def _base_env() -> dict:
+def _base_env(plan=None) -> dict:
+    """预算按「真实可用显存 − 预留」算，而不是按显卡总量。
+
+    传 MiB 直值（`11632mb`），不用 6/8/12/16 档位：档位只说明权重装不装得下，
+    说不出"这一单装不装得下"。用户手动设了 TELA_VRAM_BUDGET 则以手动为准。
+    """
     env = os.environ.copy()
-    env.setdefault("TELA_VRAM_BUDGET",hw.budget(GPU["mb"]))
+    if "TELA_VRAM_BUDGET" not in os.environ:
+        if plan and plan.get("budget_arg"):
+            env["TELA_VRAM_BUDGET"] = plan["budget_arg"]
+        else:
+            env["TELA_VRAM_BUDGET"] = hw.budget(GPU["mb"])
     if studio_reserve.get() is not None:
         import scheduling
         gpu = scheduling.read_gpu()
@@ -295,17 +307,31 @@ def _log_failure(cmd, env, rc, stderr_lines, stdout_lines, diag=""):
         pass
 
 
-def run_tela(args: list, *, timeout: int = 3600,
+def run_tela(args: list, *, timeout: Optional[int] = None,
              on_progress: Optional[Callable[[str], None]] = None,
-             cancel_flag: Optional[threading.Event] = None) -> RenderResult:
+             cancel_flag: Optional[threading.Event] = None,
+             plan: Optional[dict] = None,
+             vram_budget: Optional[str] = None) -> RenderResult:
     """
     起子进程跑 tela render，实时回调 stderr 进度行。
 
-    on_progress: 每收到一行 stderr 就调用一次（用于 WebUI 推送进度）
-    cancel_flag: 被 set 时终止子进程
+    plan:    vram_plan.resolve() 的结果。给了就按它设预算、窗口与超时，
+             并在跑完后把实测峰值/步速回写画像。
+    timeout: 不给就用 plan 算出来的（按帧数和分辨率缩放，不再是写死的 3600）。
     """
     if not TELA_EXE.exists():
         raise TelaError(f"tela 可执行文件不存在: {TELA_EXE}")
+
+    plan = plan or {}
+    if vram_budget:
+        # 失败自愈用：调用方指定本单的显存上限（MiB 字符串），覆盖规划值
+        plan = dict(plan, budget_arg=str(vram_budget),
+                    budget_mb=int(str(vram_budget).rstrip("mbM")))
+    timeout = int(timeout or plan.get("timeout_s") or 3600)
+    watch = vp.RateWatch(plan)
+    stage = {"now": ""}
+    stats, stop_peak = vp.peak_sampler(stage_of=lambda: stage["now"])
+    used_before = plan.get("used_mb")
 
     encoder = MODELS_DIR / "text_encoders" / "qwen3vl_32b_minimax_h3_int8_convrot.safetensors"
     if encoder.exists():
@@ -315,8 +341,37 @@ def run_tela(args: list, *, timeout: int = 3600,
     lines = []
     out_lines = []
     proc = None
+
+    def done(res: RenderResult) -> RenderResult:
+        """收尾：停采样、把这一单的真实表现写进画像（失败样本也写）。"""
+        peak_all = stats.get("peak") or None
+        step_peak = (stats.get("by_stage") or {}).get("step") or None
+        stop_peak()
+        res.plan = dict(plan)
+        try:
+            vp.record(mode=plan.get("mode", ""), size=plan.get("size") or (0, 0),
+                      frames=plan.get("frames") or 0, refs=plan.get("refs") or 0,
+                      steps=plan.get("steps") or 8, ok=res.ok, seconds=res.seconds,
+                      plan=plan, peak_used_mb=peak_all, step_peak_mb=step_peak,
+                      used_before_mb=used_before,
+                      streamed=vp.streamed_of(res.stderr_tail), error=res.error,
+                      log_tail=res.stderr_tail,
+                      extra={"cmd": res.cmd})
+        except Exception:
+            pass
+        return res
+
+    note = vp.describe(plan)
+    if note:
+        lines.append("[plan] " + note)
+        if on_progress:
+            try:
+                on_progress("[plan] " + note, False)
+            except Exception:
+                pass
+
     try:
-        env = _base_env()
+        env = _base_env(plan)
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -339,6 +394,17 @@ def run_tela(args: list, *, timeout: int = 3600,
                     # HUD 重绘行不进货到日志（一次渲染几千行），只喂给进度解析
                     if not hud:
                         lines.append(line)
+                    else:
+                        d = parse_hud(line)
+                        if d:
+                            # 辅助行 `compute spark ...` 会盖掉当前主阶段，
+                            # 它表示"正在算"，按 step 记，不能让阶段回退。
+                            st = d.get("stage")
+                            if st == "compute":
+                                st = "step"
+                            if st:
+                                stage["now"] = st
+                            watch.observe(d)
                     if on_progress:
                         try:
                             on_progress(line if hud else clean_ansi(line), hud)
@@ -372,17 +438,31 @@ def run_tela(args: list, *, timeout: int = 3600,
                     proc.wait(timeout=10)
                 except subprocess.TimeoutExpired:
                     proc.kill()
-                return RenderResult(
+                return done(RenderResult(
                     ok=False, cmd=cmd, seconds=time.time() - t0,
                     stderr_tail="\n".join(lines[-60:]), error="已取消",
-                )
+                ))
+            if watch.reason:
+                # 病态路径：某一组参数在这台机器上跑成了几十倍慢，
+                # 继续等只会烧 GPU，直接中止并留下可读的原因。
+                proc.kill()
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
+                lines.append("[abort] " + watch.reason)
+                return done(RenderResult(
+                    ok=False, cmd=cmd, seconds=time.time() - t0,
+                    stderr_tail="\n".join(lines[-60:]),
+                    error=watch.reason + "，已中止",
+                ))
             if time.time() > deadline:
                 proc.kill()
-                return RenderResult(
+                return done(RenderResult(
                     ok=False, cmd=cmd, seconds=time.time() - t0,
                     stderr_tail="\n".join(lines[-60:]),
                     error=f"超时（{timeout} 秒）",
-                )
+                ))
             time.sleep(0.3)
 
         th.join(timeout=5)
@@ -405,23 +485,23 @@ def run_tela(args: list, *, timeout: int = 3600,
             extra = tail or "\n".join(out_lines[-20:])
             if extra:
                 err = f"{err}｜{extra.strip().splitlines()[-1][:160]}"
-            return RenderResult(
+            return done(RenderResult(
                 ok=False, cmd=cmd, seconds=time.time() - t0,
                 stderr_tail=tail or "\n".join(out_lines[-40:]), error=err,
-            )
+            ))
         # 成功：回填实际产出路径（tela 可能按自己的规则改了文件名）
         real = _find_output(lines)
-        return RenderResult(ok=True, cmd=cmd, seconds=time.time() - t0,
-                            stderr_tail=tail, out_path=real)
+        return done(RenderResult(ok=True, cmd=cmd, seconds=time.time() - t0,
+                                 stderr_tail=tail, out_path=real))
     except Exception as e:
         if proc and proc.poll() is None:
             try:
                 proc.kill()
             except Exception:
                 pass
-        return RenderResult(ok=False, cmd=cmd, seconds=time.time() - t0,
-                            stderr_tail="\n".join(lines[-60:]),
-                            error=f"{type(e).__name__}: {e}")
+        return done(RenderResult(ok=False, cmd=cmd, seconds=time.time() - t0,
+                                 stderr_tail="\n".join(lines[-60:]),
+                                 error=f"{type(e).__name__}: {e}"))
 
 
 # ---------------------------------------------------------------- 公共参数
@@ -525,6 +605,8 @@ def run_t2v(prompt: str, *, size=(1280, 704), frames: int = 73, seed: int = -1,
     frames = snap_frames(frames)
     w, h = snap_size(*size)
     out = Path(out_path) if out_path else _new_out_path(".mp4", "t2v")
+    plan = vp.resolve(mode="t2v", size=(w, h), frames=frames,
+                      steps=vp.STEPS.get(lora, 8))
 
     args = [
         "--models", MODELS_DIR,
@@ -533,12 +615,13 @@ def run_t2v(prompt: str, *, size=(1280, 704), frames: int = 73, seed: int = -1,
         "--spark", "on",
         *video_sampling("fl2va", lora),
         "--size", f"{w}x{h}", "--frames", frames,
+        *vp.window_args(plan),
         "--audio", audio, "--seed", seed,
         "--preview", "on",
         "--prompt", prompt,
         "-o", out,
     ]
-    return run_tela(args, **kw)
+    return run_tela(args, plan=plan, **kw)
 
 
 def run_ref2va(prompt: str, refs: list, *, size=(1280, 704), frames: int = 73,
@@ -558,6 +641,8 @@ def run_ref2va(prompt: str, refs: list, *, size=(1280, 704), frames: int = 73,
     frames = snap_frames(frames)
     w, h = snap_size(*size)
     out = Path(out_path) if out_path else _new_out_path(".mp4", "ref2va")
+    plan = vp.resolve(mode="ref2va", size=(w, h), frames=frames, refs=len(refs),
+                      steps=vp.STEPS.get(lora, 6))
 
     args = [
         "--models", MODELS_DIR,
@@ -579,12 +664,13 @@ def run_ref2va(prompt: str, refs: list, *, size=(1280, 704), frames: int = 73,
 
     args += [
         "--size", f"{w}x{h}", "--frames", frames,
+        *vp.window_args(plan),
         "--audio", audio, "--seed", seed,
         "--preview", "on",
         "--prompt", prompt,
         "-o", out,
     ]
-    return run_tela(args, **kw)
+    return run_tela(args, plan=plan, **kw)
 
 
 def run_fl2va_keyframes(prompt: str, *, first_frame: Optional[str] = None,
@@ -604,6 +690,10 @@ def run_fl2va_keyframes(prompt: str, *, first_frame: Optional[str] = None,
     ck, family = video_weights("fl2va",kw.pop("family",None))
     frames = max(5, snap_frames(frames))
     out = Path(out_path) if out_path else _new_out_path(".mp4", "fl2va")
+    # 首尾帧和 --keyframe-until 不在 windowed MultiDiffusion 的支持范围内，
+    # 所以这个模式不切段，只靠预算和分辨率保。
+    plan = vp.resolve(mode="fl2va", size=size or (1280, 704), frames=frames,
+                      steps=vp.STEPS.get(lora, 8), allow_window=False)
 
     args = [
         "--models", MODELS_DIR,
@@ -623,7 +713,7 @@ def run_fl2va_keyframes(prompt: str, *, first_frame: Optional[str] = None,
         w, h = snap_size(*size)
         args += ["--size", f"{w}x{h}"]
     args += ["--prompt", prompt, "-o", out]
-    return run_tela(args, **kw)
+    return run_tela(args, plan=plan, **kw)
 
 
 def run_image(prompt: str, *, ref: Optional[str] = None, ref_size: str = "640x768",
@@ -638,6 +728,8 @@ def run_image(prompt: str, *, ref: Optional[str] = None, ref_size: str = "640x76
     ck = _resolve_ckpt("image")
     w, h = snap_size(*size)
     out = Path(out_path) if out_path else _new_out_path(".png", "img")
+    plan = vp.resolve(mode="image", size=(w, h), frames=1, steps=vp.STEPS["none"],
+                      allow_window=False)
 
     args = [
         "--models", MODELS_DIR,
@@ -653,7 +745,7 @@ def run_image(prompt: str, *, ref: Optional[str] = None, ref_size: str = "640x76
     if ref:
         args += ["--ref", f"{ref}:{ref_size}"]
     args += ["--size", f"{w}x{h}", "--prompt", prompt, "-o", out]
-    return run_tela(args, **kw)
+    return run_tela(args, plan=plan, **kw)
 
 
 # ---------------------------------------------------------------- 提示词工具
