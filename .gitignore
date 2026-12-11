@@ -11,6 +11,7 @@
 !/install.py
 !/hardware.py
 !/runtime_estimator.py
+!/vram_plan.py
 !/audit_runtime.py
 !/setup.bat
 !/start.bat
@@ -39,6 +40,8 @@
 !/ui/icons.svg
 !/ui/lucide-license.txt
 !/ui/prompt-format.js
+!/ui/prompt-chips.js
+!/ui/ref-composer.js
 !/ui/reference-rules.js
 !/ui/structure-panel.js
 !/.github/

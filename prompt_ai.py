@@ -289,7 +289,8 @@ def _sections(text: str, mode: str) -> list:
 
 
 def expand(draft: str, *, mode: str = "t2v", seconds: float = 4.0, size=None,
-           refs=None, previous: str | None = None, include_previous: bool = False,
+           refs=None, previous: str | None = None, previous_draft: str | None = None,
+           include_previous: bool = False,
            provider: str | None = None) -> dict:
     """把 draft 扩写成 H3 结构化提示词。返回 text / provider / model / usage 等。"""
     draft = str(draft or "").strip()
@@ -302,11 +303,25 @@ def expand(draft: str, *, mode: str = "t2v", seconds: float = 4.0, size=None,
 
     user = _brief(mode, draft, seconds, size, refs or [])
     if include_previous and str(previous or "").strip():
-        user += ("\n\nPrevious rewrite, for context only:\n<<<\n" + str(previous).strip() + "\n>>>\n"
-                 "The user has revised the brief. Produce a NEW rewrite driven by the revised brief. "
-                 "Keep what still applies from the previous rewrite, change whatever the revised brief "
-                 "requires, and drop anything that no longer matches. Never copy the previous rewrite "
-                 "where it conflicts with the brief. Output only the new prompt.")
+        # 修订模式：用户这次写的往往只是「增量」（上一版遇到小猫，这次只写「随后又碰到小狗」），
+        # 所以把上一版扩写稿当基线保留，同时用上一版原稿理解他的原始意图与因果。
+        user += ("\n\nThis is a REVISION of an earlier rewrite, not a fresh brief.\n"
+                 "Earlier rewrite (the current cut; keep it as the baseline):\n<<<\n"
+                 + str(previous).strip() + "\n>>>\n")
+        if str(previous_draft or "").strip():
+            user += ("The brief the user gave when that rewrite was made "
+                     "(intent only, never copy it verbatim):\n<<<\n"
+                     + str(previous_draft).strip() + "\n>>>\n")
+        user += ("The new brief above is an INCREMENT: it usually states only what to add or change "
+                 "(for example what happens next, or one beat to replace).\n"
+                 "Rules:\n"
+                 "- Keep every unchanged shot, subject reference, camera move, lighting and sound cue "
+                 "from the earlier rewrite, in the same order.\n"
+                 "- Merge the new brief into the correct place in the timeline so the causal chain still "
+                 "reads naturally; adjust shot numbering and durations where needed.\n"
+                 "- Drop only what the new brief contradicts. Do not restyle or rewrite untouched parts.\n"
+                 "- Output the COMPLETE new prompt in the required format. Never output a diff, a change "
+                 "log, or commentary.")
 
     messages = [{"role": "system", "content": _system(mode)},
                 {"role": "user", "content": user}]

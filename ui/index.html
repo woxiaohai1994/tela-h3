@@ -7,8 +7,8 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <title>Tela H3 · 视频工作台</title>
-    <link rel="stylesheet" href="/ui/style.css?v=hover1" />
-    <link rel="stylesheet" href="/ui/structure.css?v=peek1" />
+    <link rel="stylesheet" href="/ui/style.css?v=interact25" />
+    <link rel="stylesheet" href="/ui/structure.css?v=interact25" />
     <link rel="stylesheet" href="/ui/port/canvas-video-edit.css"/>
     <link rel="stylesheet" href="/ui/port/image-annotation-tools.css"/>
     <link rel="stylesheet" href="/ui/port/image-editor-panel.css"/>
@@ -123,7 +123,16 @@
       <div class="glass" id="composer">
         <div id="dropHint" aria-live="polite"></div>
         <div class="compose">
-          <div id="inputs"></div>
+          <div id="inputs" class="inputs"></div>
+          <!-- 扩写稿 / 原稿共用一个按钮：显示当前是哪一份，点一下换另一份（紧挨清空） -->
+          <button
+            id="aiSwitch"
+            class="aiSwitch"
+            data-do="aiSwitch"
+            hidden
+            aria-pressed="true"
+            title="当前显示扩写稿，点一下切回原稿"
+          ><i data-i="arrow-left-right"></i><span data-ai="label">扩写</span></button>
           <button
             class="promptClear"
             data-do="clear"
@@ -136,6 +145,7 @@
           <div class="promptWrap">
             <div
               id="prompt"
+              class="prompt"
               contenteditable="true"
               role="textbox"
               aria-multiline="true"
@@ -145,7 +155,6 @@
             ></div>
           </div>
         </div>
-        <div id="aiChip" class="aiChip" hidden></div>
         <div class="controls">
           <button id="mode" data-do="mode"></button
           ><button
@@ -158,13 +167,13 @@
           ><button
             id="structBtn"
             data-do="structure"
-            title="提示词结构 · 按模型映射格式"
+            title="提示词结构 · 分段编辑 / 格式映射 / AI 扩写"
             aria-label="提示词结构"
           ><i data-i="layers"></i></button
           ><button
             id="aiExpandBtn"
             data-do="aiOpen"
-            title="AI 扩写提示词"
+            title="AI 扩写 · 想法直接落成六段结构"
             aria-label="AI 扩写提示词"
           ><i data-i="sparkles"></i></button
           ><span class="grow"></span
@@ -353,39 +362,6 @@
         </div><p id="continuationError" role="alert" hidden></p>
       </section>
     </dialog>
-    <dialog id="aiExpand" class="aiDialog" aria-labelledby="aiExpandTitle">
-      <div class="bar">
-        <h2 id="aiExpandTitle">AI 扩写</h2>
-        <span class="grow"></span>
-        <select id="aiProvider" aria-label="扩写模型"></select>
-        <button data-do="aiSetup" title="扩写接口设置"><i data-i="settings"></i></button>
-        <button data-do="aiClose" title="关闭"><i data-i="x"></i></button>
-      </div>
-      <div class="aiPanes">
-        <label class="aiPane">
-          <span>原稿 · 你写的想法</span>
-          <textarea id="aiDraft" rows="10" spellcheck="false" placeholder="简单写清主体、动作、场景和镜头，剩下的交给 AI"></textarea>
-        </label>
-        <label class="aiPane">
-          <span>扩写稿 · H3 结构化提示词<small id="aiStatus"></small></span>
-          <textarea id="aiResult" rows="10" spellcheck="false" placeholder="点「扩写」后在这里生成，可直接修改"></textarea>
-        </label>
-      </div>
-      <div class="aiRow" id="aiPrevRow" hidden>
-        <label class="aiKeep">
-          <input type="checkbox" id="aiPrev" />
-          <span>带上一次扩写稿作为上下文<small>适合「在原稿上小改」：AI 能看到上次结果，只改你动过的地方</small></span>
-        </label>
-      </div>
-      <p id="aiError" class="aiError" role="alert" hidden></p>
-      <footer class="aiFoot">
-        <small>扩写只改文字，不动素材和参数。</small>
-        <span class="grow"></span>
-        <button id="aiRun" data-do="aiRun" class="primary">扩写</button>
-        <button data-do="aiAdopt">采用扩写稿</button>
-        <button data-do="aiAdoptRun">采用并生成</button>
-      </footer>
-    </dialog>
     <dialog id="aiSetup" class="aiDialog aiSetup" aria-labelledby="aiSetupTitle">
       <div class="bar">
         <h2 id="aiSetupTitle">扩写接口</h2>
@@ -411,11 +387,15 @@
     <div id="toast" role="status" hidden></div>
     <script src="/ui/edit-drafts.js"></script>
     <script src="/ui/port/video-prompt-structure.js"></script>
+    <script src="/ui/port/h3-vocabulary.js?v=interact25"></script>
+    <script src="/ui/port/h3-timeline.js?v=interact25"></script>
     <script src="/ui/prompt-format.js"></script>
-    <script src="/ui/reference-rules.js"></script>
-    <script src="/ui/structure-panel.js"></script>
+    <script src="/ui/ref-composer.js?v=interact25"></script>
+    <script src="/ui/prompt-chips.js?v=interact25"></script>
+    <script src="/ui/reference-rules.js?v=interact25"></script>
+    <script src="/ui/structure-panel.js?v=interact25"></script>
     <script defer src="/ui/tooltip.js?v=tip2"></script>
-    <script type="module" src="/ui/app.js?v=mention1"></script>
+    <script type="module" src="/ui/app.js?v=interact25"></script>
   <script defer src="/ui/h3-queue.js"></script>
 </body>
 </html>

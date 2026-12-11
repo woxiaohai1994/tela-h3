@@ -16,6 +16,12 @@
   padding: 2px 9px;
   white-space: nowrap;
 }
+/* 左栏原稿在扩写之后又改过：徽标转暖色，提示这一版是旧的。 */
+.structBadge.stale {
+  color: #f0c98b;
+  border-color: #f0c98b4d;
+  background: #f0c98b14;
+}
 .structSwitch {
   display: flex;
   gap: 2px;
@@ -44,21 +50,301 @@
 }
 .structBody {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
   gap: 1px;
   background: var(--line);
   min-height: 0;
   flex: 1;
 }
-.structSections {
+.structTabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #ffffff08;
+}
+.structTabs button {
+  padding: 4px 11px;
+  border-radius: 8px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.structTabs button.on {
+  background: #bda1ff33;
+  color: #f2ecff;
+  box-shadow: inset 0 0 0 1px #bda1ff73;
+}
+/* 标签页挪到右栏标题位后收一档尺寸，好和左栏「原稿」同一基线。 */
+.structResult .structTabs {
+  padding: 1px;
+}
+.structResult .structTabs button {
+  padding: 3px 10px;
+  font-size: 11.5px;
+}
+.structDraft > .structDraftHead,
+.structResult > header {
+  min-height: 26px;
+  align-items: center;
+}
+
+/* ---------------- 左栏：原稿 ----------------
+   标题在框外（和右栏「结构化」同级），框里只有正文与上传组件，
+   结构沿用创作栏的 .compose，这里只补「撑满高度 + 上传条压底」几条。 */
+.structDraft {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 16px 14px;
+  background: #1c1d22;
+}
+.structDraft > .structDraftHead {
+  flex: 0 0 auto;
+  padding-inline: 1px;
+}
+.structCompose {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  flex-wrap: nowrap;
+  flex: 1 1 auto;
+  min-height: 0;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #ffffff08;
+}
+.structCompose:focus-within {
+  border-color: #bda1ff66;
+  background: #ffffff0d;
+}
+/* 正文吃掉全部剩余高度，上传条按自身高度贴在框底。 */
+.structCompose > .promptWrap {
+  display: flex;
+  flex: 1 1 0;
+  min-height: 0;
+}
+.structCompose .prompt {
+  flex: 1;
+  min-height: 60px;
+  max-height: none;
+  overflow-y: auto;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1.9;
+}
+.structCompose .prompt.empty::before {
+  white-space: pre-wrap;
+}
+.structCompose > .inputs {
+  flex: 0 0 auto;
+  align-self: stretch;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  /* 创作栏的 .inputs.empty 会套一层 14vh 的英雄区内边距（空态居中用），
+     面板里上传条要贴在框底，这里必须清掉。 */
+  padding: 0;
+  overflow: visible;
+  align-content: flex-start;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.structDraft header,
+.structResult header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.structDraft header strong,
+.structResult header strong {
+  font-size: 13px;
+}
+.structDraft header small,
+.structResult header small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--muted);
+}
+/* ---------------- 顶栏：扩写模型 / 接口设置 ----------------
+   原来挤在左栏底部，现在跟「跟随模型 / 复制 / 关闭」排在同一条顶栏。 */
+.structPanel .bar {
+  gap: 10px;
+}
+.structGear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #ffffff0d;
+  color: var(--muted);
+}
+.structGear:hover {
+  color: var(--text);
+  background: #ffffff14;
+}
+.structGear .structIcon,
+.structGear .icon {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  opacity: 1;
+}
+.structPanel .bar .structPick {
+  max-width: 190px;
+}
+.structPanel .bar .structPick .listButton span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------------- 底栏：扩写 ----------------
+   和「完成」并排，用强调色描边，不跟主按钮抢焦点。 */
+.structPanel .aiFoot {
+  gap: 10px;
+}
+.structPanel .aiFoot > small {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 底栏窄下来时只让提示语和状态让位：按钮一律按内容宽度，
+   否则「采用扩写稿」会被挤成 34px、字都糊在一起。 */
+.structPanel .aiFoot > button,
+.structPanel .aiFoot > .structKeep {
+  flex: none;
+  white-space: nowrap;
+}
+.structPanel .aiFoot .structAiStatus {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.structPanel .aiFoot .structRun {
+  flex: none;
+  padding: 8px 18px;
+  border: 1px solid #bda1ff73;
+  border-radius: 9px;
+  background: #bda1ff1f;
+  color: #eadfff;
+  font-weight: 600;
+}
+.structPanel .aiFoot .structRun:hover {
+  background: #bda1ff2e;
+  color: #fff;
+}
+.structPanel .aiFoot .structRun:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+/* 底栏「参数」：和创作栏 #params 是同一个面板，这里只做触发按钮。
+   显示当前分辨率 · 时长，点开往上浮出，调完就能直接「采用并生成」。 */
+.structPanel .aiFoot .structParams {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  max-width: 230px;
+  padding: 7px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #ffffff0d;
+  color: var(--muted);
+  font-size: 12px;
+}
+.structPanel .aiFoot .structParams:hover {
+  color: var(--text);
+  background: #ffffff14;
+}
+.structPanel .aiFoot .structParams[aria-expanded="true"] {
+  color: #efe8ff;
+  border-color: #bda1ff73;
+  background: #bda1ff1f;
+}
+.structPanel .aiFoot .structParams .structIcon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  opacity: 0.9;
+}
+.structParamLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.structParamLabel:empty {
+  display: none;
+}
+
+/* ---------------- 右栏：结果 ---------------- */
+.structResult {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 16px 18px;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 16px 12px;
   background: #1c1d22;
+}
+.structSections {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
   overflow: auto;
+}
+.structFinal {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
   min-height: 0;
 }
+.structFinal pre {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #101115;
+  font: 12.5px/1.7 "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
+  color: #dfdfe8;
+  white-space: pre-wrap;
+  word-break: break-word;
+  user-select: text;
+}
+.structFinal pre.empty {
+  color: var(--muted);
+}
+
+/* ---------------- 卡片 ---------------- */
 .structCard {
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -117,14 +403,127 @@
   background: #ffffff10;
   outline: none;
 }
-.structCard textarea.readOnly {
-  color: #c9c8d3;
-  background: #ffffff06;
-}
 .structEmpty {
   margin: 0;
   font-size: 12.5px;
   color: var(--muted);
+}
+
+/* ---------------- 芯片编辑区 ---------------- */
+.structChipEditor {
+  min-height: 46px;
+  padding: 9px 11px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: #ffffff0a;
+  font-size: 13.5px;
+  line-height: 1.85;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline: none;
+  cursor: text;
+}
+.structChipEditor:focus {
+  border-color: #bda1ff66;
+  background: #ffffff10;
+}
+.structChipEditor:empty::before {
+  content: attr(data-placeholder);
+  color: var(--muted);
+  opacity: 0.8;
+  pointer-events: none;
+}
+.structChipEditor.readOnly {
+  color: #c9c8d3;
+  background: #ffffff06;
+  cursor: default;
+}
+/* 芯片：结构与 AI 生图系统同一套（data-video-prompt-token / marker / subject / shot）。
+   尺寸、圆角、字重照搬主站，只把浅色配色换成本地深色主题。 */
+[data-video-prompt-token] {
+  display: inline-block;
+  vertical-align: middle;
+  margin: 0 1px;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #bca0ff2b;
+  color: #e2d6ff;
+  font-size: 0.86em;
+  font-weight: 650;
+  cursor: pointer;
+  user-select: all;
+}
+[data-video-prompt-token^="对白"],
+[data-video-prompt-token^="画外音"] {
+  background: #ff9ed824;
+  color: #ffd8f1;
+}
+[data-video-prompt-marker] {
+  display: inline;
+  box-decoration-break: clone;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: #7fc4ff26;
+  color: #d2e9ff;
+  font-size: 0.88em;
+  font-weight: 600;
+}
+[data-video-prompt-marker-kind="structure"] {
+  background: #ffffff14;
+  color: #c9c8d6;
+}
+[data-video-prompt-subject],
+[data-video-prompt-shot],
+[data-chip-duration] {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: middle;
+  margin-inline-end: 3px;
+  white-space: nowrap;
+}
+/* 时长框：主站是「数字输入框 + CSS 生成的秒」，这里照搬，只换深色配色。 */
+[data-video-prompt-shot]:has(> input[data-video-shot-duration])::after,
+[data-chip-duration]::after {
+  content: '秒';
+  font-size: 0.84em;
+  color: #a9a7b8;
+}
+[data-video-prompt-shot] > input[data-video-shot-duration],
+[data-chip-duration] > input {
+  width: 4.3em;
+  box-sizing: border-box;
+  padding: 2px 4px;
+  font: inherit;
+  font-size: 0.86em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: #e6e4f0;
+  background: #ffffff10;
+  border: 1px solid #ffffff30;
+  border-radius: 5px;
+  line-height: 1.4;
+}
+[data-video-shot-duration]::placeholder,
+[data-chip-duration] > input::placeholder {
+  color: #8f8d9f;
+  opacity: 1;
+}
+[data-video-prompt-shot] > input[data-video-shot-duration]:focus,
+[data-chip-duration] > input:focus {
+  outline: 1px solid var(--accent);
+  outline-offset: 0;
+}
+/* 可以点开菜单的芯片给出可点的反馈。 */
+[data-chip-kind] {
+  cursor: pointer;
+}
+[data-chip-kind]:hover,
+[data-chip-kind]:focus-visible {
+  background: #8ecbff38;
+  color: #eaf6ff;
+  outline: none;
 }
 .structSections > button.primary {
   align-self: flex-start;
@@ -135,75 +534,53 @@
   border-radius: 10px;
   font-weight: 600;
 }
-.structOut {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px 18px;
-  background: #1c1d22;
-  min-height: 0;
-}
-.structOut header {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-}
-.structOut header strong {
-  font-size: 13px;
-}
-.structOut header small {
-  font-size: 11px;
-  color: var(--muted);
-}
-.structOut pre {
-  flex: 1;
-  margin: 0;
-  overflow: auto;
-  min-height: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #101115;
-  padding: 12px 14px;
-  font: 12.5px/1.7 "Cascadia Mono", Consolas, "Microsoft YaHei UI", monospace;
-  color: #dfdfe8;
-}
 .structWarn {
   margin: 0;
   font-size: 12px;
   color: #ffb4a2;
 }
-.structOut footer {
-  display: flex;
-  gap: 8px;
+.structCopyFallback {
+  position: absolute;
+  left: -9999px;
+  top: 0;
 }
-.structOut footer button {
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  padding: 6px 11px;
-  font-size: 12px;
-  color: var(--muted);
-}
-.structOut footer button:hover {
-  color: var(--text);
-  background: #ffffff0d;
-}
-.structOut footer button[disabled] {
-  opacity: 0.45;
-  cursor: not-allowed;
+.structPanel.busy .structSections,
+.structPanel.busy .structFinal {
+  opacity: 0.55;
 }
 @media (max-width: 860px) {
+  /* 窄屏改成一列顺序流：先原稿，再结果，避免 grid 两列互相压住。 */
   .structBody {
-    grid-template-columns: minmax(0, 1fr);
+    display: block;
     overflow: auto;
   }
-  .structSections,
-  .structOut {
+  .structDraft {
+    min-height: 320px;
+  }
+  .structCompose {
+    min-height: 180px;
+  }
+  .structResult {
+    border-top: 1px solid var(--line);
+  }
+  .structSections {
     overflow: visible;
+  }
+  .structFinal pre {
+    flex: none;
+    min-height: 160px;
+    max-height: 40dvh;
   }
   .structPanel {
     height: 92dvh;
+  }
+  /* 窄屏底栏挤不下参数标签，只留图标（值仍在 title 里）。 */
+  .structPanel .aiFoot .structParams {
+    max-width: 44px;
+    padding: 7px 9px;
+  }
+  .structParamLabel {
+    display: none;
   }
 }
 
@@ -288,6 +665,13 @@
   color: #221833;
   font-weight: 600;
 }
+/* 参考角色的官方说明（素材参考预置里那句），选完角色后当提示用。 */
+.prHint {
+  margin: -2px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: #8f8e9e;
+}
 
 .structPanel .aiFoot button.primary {
   flex: none;
@@ -298,6 +682,210 @@
   font-size: 12px;
 }
 
+/* ---------------- 顶部 AI 扩写栏（与结构面板合并） ---------------- */
+.structAi {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  background: #191a1f;
+}
+.structAiTag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: #d3bcff;
+  white-space: nowrap;
+}
+.structSpark {
+  width: 14px;
+  height: 14px;
+  stroke: #c4a5ff;
+  opacity: 1;
+}
+.structAi textarea {
+  flex: 1 1 260px;
+  min-width: 160px;
+  max-height: 96px;
+  resize: none;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #ffffff0a;
+  padding: 7px 10px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+}
+.structAi textarea:focus {
+  border-color: #bda1ff66;
+  background: #ffffff10;
+  outline: none;
+}
+.structAi select {
+  flex: none;
+  max-width: 168px;
+  background: #ffffff0d;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.structAi button {
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--muted);
+  background: #ffffff0d;
+}
+.structAi button:hover {
+  color: var(--text);
+}
+.structAi button.primary {
+  background: var(--accent);
+  border-color: transparent;
+  color: #221833;
+  font-weight: 600;
+  padding: 6px 15px;
+}
+.structAi button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.structAi button .structIcon {
+  width: 14px;
+  height: 14px;
+  stroke: currentColor;
+  opacity: 1;
+}
+.structKeep {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.structKeep input {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.structAiStatus {
+  flex-basis: auto;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.structAiStatus.warn {
+  color: #ffb4a2;
+}
+.structAiStatus:empty {
+  display: none;
+}
+.structAiMeta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-basis: 100%;
+  min-width: 0;
+}
+.structAiMeta .grow {
+  flex: 1;
+}
+.structAiGuide {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.structAi .structLink {
+  border: 0;
+  background: none;
+  padding: 0 2px;
+  font-size: 11.5px;
+  color: var(--accent);
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+}
+.structAi .structLink:hover {
+  color: var(--text);
+}
+.structPanel.busy .structSections {
+  opacity: 0.55;
+}
+.structPanel.busy .structOut pre {
+  opacity: 0.75;
+}
+
 #refPeek:has(.peekRules) .peekMedia :is(img, video) {
   height: 104px;
+}
+
+/* ---------------- 面板里的 @ 素材弹窗 ----------------
+   面板是 showModal 的 dialog（top layer），body 里的弹窗会被盖住，
+   所以打开 @ 时把 #popup 临时搬进 dialog，并按面板内位置浮起。 */
+#popup.inPanel {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  bottom: 84px;
+  top: auto;
+  width: auto;
+  max-height: min(340px, 46vh);
+  z-index: 3;
+}
+/* 带锚点的版本（底栏「参数」）：贴着按钮往上展开。
+   --control-left / --control-bottom / --control-height 由 app.js 按 dialog 算，
+   这里要把 @ 列表那套 left/right 居中定位全部让开。 */
+#popup.inPanel.anchored {
+  left: var(--control-left);
+  right: auto;
+  top: auto;
+  bottom: var(--control-bottom);
+  max-height: var(--control-height);
+  margin: 0;
+  transform-origin: bottom center;
+  z-index: 4;
+}
+
+/* ---------------- 素材条与系统下拉 ----------------
+   下拉用工作台自己的 listButton（popover 列表），不用浏览器原生 select。 */
+.structPick {
+  display: inline-flex;
+  flex: none;
+}
+.structPanel .listButton {
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #ffffff0d;
+  font-size: 12.5px;
+  color: var(--text);
+  gap: 6px;
+}
+.structPanel .listButton:hover {
+  background: #ffffff14;
+}
+.structPanel .listButton .icon.chev {
+  width: 13px;
+  height: 13px;
+  opacity: 0.75;
+}
+
+.structCompose .tilePlus {
+  width: 18px;
+  height: 18px;
+  stroke: var(--muted);
+  stroke-width: 1.6;
+  fill: none;
+  stroke-linecap: round;
 }

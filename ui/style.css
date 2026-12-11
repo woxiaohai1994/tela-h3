@@ -58,7 +58,7 @@ footer,
 .row,
 .between,
 .brand,
-#inputs {
+.inputs {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -741,7 +741,7 @@ body:has(#dock.folded) #galleryScroll {
   flex-wrap: wrap;
   gap: 12px 15px;
 }
-#inputs {
+.inputs {
   gap: 7px;
   flex: 1 1 auto;
   min-width: 0;
@@ -1646,7 +1646,7 @@ main {
   min-height: 0;
   flex: none;
 }
-#inputs {
+.inputs {
   align-self: flex-end;
   align-items: center;
   max-height: calc(var(--tile) + 10px);
@@ -1823,7 +1823,7 @@ main {
   :root {
     --tile: 44px;
   }
-  #inputs {
+  .inputs {
     max-height: calc(var(--tile) + 6px);
   }
   #popup .bar {
@@ -1906,6 +1906,21 @@ main {
 #listMenu button[aria-selected="true"] {
   background: #b79bff26;
   color: #d7c4ff;
+}
+/* 下拉里的分组标题与右侧小字说明（运镜菜单：运动 / 幅度 / 速度 三段）。 */
+#listMenu .listGroup {
+  padding: 8px 11px 3px;
+  font-size: 11px;
+  color: #9a98aa;
+  letter-spacing: 0.04em;
+}
+#listMenu button small {
+  max-width: 48%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: #9a98aa;
 }
 #listMenu button:focus-visible {
   outline: 1px solid #c8b5ff;
@@ -2722,14 +2737,14 @@ button.danger:hover {
   background: #af8dff20;
   color: #ddcaff;
 }
-#inputs.frames [data-do="swap"] {
+.inputs.frames [data-do="swap"] {
   padding: 7px;
   color: var(--muted);
 }
-#inputs.frames [data-do="swap"]:hover {
+.inputs.frames [data-do="swap"]:hover {
   color: var(--accent);
 }
-#inputs.frames [data-do="swap"]:active svg {
+.inputs.frames [data-do="swap"]:active svg {
   transform: rotate(180deg);
 }
 .clarity button {
@@ -3078,13 +3093,13 @@ dialog::backdrop {
 }
 
 /* Reference strip and editable inline media */
-#inputs.many [data-do="assets"] {
+.inputs.many [data-do="assets"] {
   position: sticky;
   right: 0;
   background: #25252b;
   box-shadow: -6px 0 14px #15151b88;
 }
-#prompt {
+.prompt {
   position: relative;
   text-align: left;
   direction: ltr;
@@ -3107,11 +3122,11 @@ dialog::backdrop {
     min-height 0.23s ease,
     max-height 0.23s ease;
 }
-#prompt.large {
+.prompt.large {
   min-height: min(430px, 46dvh);
   max-height: min(430px, 46dvh);
 }
-#prompt.empty:before {
+.prompt.empty:before {
   content: attr(data-placeholder);
   color: #bcbcc7;
   pointer-events: none;
@@ -3334,7 +3349,7 @@ button.peekMedia:hover :is(img, video) {
     height: min(90vw, 58dvh, calc(100dvh - 140px));
   }
 
-  #prompt {
+  .prompt {
     font-size: 16px;
     min-height: 42px;
     padding: 3px;
@@ -3373,7 +3388,7 @@ button.peekMedia:hover :is(img, video) {
   padding: 10px 0 !important;
   margin: -10px 0 2px;
 }
-#popup, #drawerBody, #details, #listMenu, #prompt {
+#popup, #drawerBody, #details, #listMenu, .prompt {
   scrollbar-width: thin;
   scrollbar-color: #ffffff32 transparent;
   overflow-x: hidden;
@@ -3490,13 +3505,13 @@ button.peekMedia:hover :is(img, video) {
   font-size: 12px;
 }
 .qChoices small, .qAdvice { text-wrap: pretty; }
-#prompt.empty:before {
+.prompt.empty:before {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 @media (max-width: 480px) {
-  #prompt.empty:before { content: "描述画面，输入 @ 引用素材…"; }
+  .prompt.empty:before { content: "描述画面，输入 @ 引用素材…"; }
 }
 @media (max-height: 720px) {
   #popup.qualityPanel .bar { padding-block: 4px !important; }
@@ -3737,35 +3752,6 @@ button.peekMedia:hover :is(img, video) {
 .prefGroup .muted { margin-top: 8px; font-size: 12px; }
 
 /* ---------------- AI 扩写 ---------------- */
-#composer .aiChip {
-  margin-top: 10px;
-}
-.aiChip {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 0 10px;
-  padding: 7px 10px 7px 12px;
-  border: 1px solid #bda1ff33;
-  background: #bda1ff12;
-  border-radius: 11px;
-  font-size: 13px;
-}
-.aiChip small {
-  color: var(--muted);
-}
-.aiChipTag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--accent);
-  font-weight: 600;
-}
-.aiChip button {
-  background: #ffffff0d;
-  padding: 4px 10px;
-  font-size: 12px;
-}
 .aiDialog {
   width: min(1020px, 94vw);
   max-height: 88dvh;
@@ -3791,80 +3777,10 @@ button.peekMedia:hover :is(img, video) {
   padding: 6px 9px;
   font-size: 13px;
 }
-.aiPanes {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1px;
-  background: var(--line);
-  min-height: 0;
-  flex: 1;
-}
-.aiPane {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 16px 18px;
-  background: #1c1d22;
-  min-height: 0;
-}
-.aiPane > span {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-}
-.aiPane > span small {
-  color: var(--muted);
-  font-weight: 400;
-}
-.aiPane textarea {
-  flex: 1;
-  min-height: 220px;
-  resize: none;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: #141519;
-  padding: 12px 14px;
-  font: 13px/1.7 ui-monospace, "Cascadia Mono", Consolas, monospace;
-  color: var(--text);
-}
-.aiPane textarea:focus-visible,
 .aiForm input:focus-visible,
 .aiForm select:focus-visible {
   outline: none;
   border-color: #5b5470;
-}
-.aiRow {
-  padding: 12px 20px;
-  border-top: 1px solid var(--line);
-}
-.aiKeep {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  font-size: 13px;
-  cursor: pointer;
-}
-.aiKeep input {
-  margin: 3px 0 0;
-  accent-color: var(--accent);
-}
-.aiKeep span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.aiKeep small {
-  color: var(--muted);
-  font-size: 12px;
-}
-.aiError {
-  margin: 0;
-  padding: 10px 20px;
-  background: #ff6a5e1a;
-  color: #ffb0a8;
-  font-size: 13px;
 }
 .aiFoot {
   display: flex;
@@ -3911,14 +3827,6 @@ button.peekMedia:hover :is(img, video) {
 .aiSetup {
   width: min(560px, 94vw);
 }
-@media (max-width: 860px) {
-  .aiPanes {
-    grid-template-columns: 1fr;
-  }
-  .aiPane textarea {
-    min-height: 150px;
-  }
-}
 
 /* ---------------- 版本 ---------------- */
 /* 提示词与版本共用一块：提示词只渲染一次，原稿/扩写稿在同一处切换 */
@@ -3937,7 +3845,7 @@ button.peekMedia:hover :is(img, video) {
 .promptHead .versionTabs {
   margin: 0;
 }
-#promptText {
+.promptText {
   max-height: 240px;
   overflow: auto;
   margin: 0;
@@ -4785,7 +4693,7 @@ button.peekMedia:hover :is(img, video) {
   width: 100%;
   min-width: 0;
 }
-.promptWrap > #prompt {
+.promptWrap > .prompt {
   width: 100%;
 }
 
@@ -4821,6 +4729,53 @@ button.peekMedia:hover :is(img, video) {
 }
 .compose > .promptClear:focus-visible,
 .compose > [data-do="expand"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---- 扩写稿 / 原稿：一枚小胶囊，紧挨清空（显示当前是哪一份，点一下换） ---- */
+.compose > .aiSwitch {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px 0 9px;
+  border: 1px solid #c6aaff4d;
+  border-radius: 9px;
+  /* 和底栏那些胶囊同一层底：压在半透明玻璃上也不飘字 */
+  background: #15161c8c;
+  color: #e2d6ff;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  transition:
+    background-color 0.14s,
+    border-color 0.14s,
+    color 0.14s;
+}
+.compose > .aiSwitch .icon {
+  width: 13px;
+  height: 13px;
+  opacity: 0.85;
+}
+.compose > .aiSwitch:hover {
+  background: #bca0ff2e;
+  border-color: #c6aaff80;
+}
+/* 看的是原稿时收成灰的，一眼能分清现在手里是哪一份 */
+.compose > .aiSwitch.draft {
+  border-color: #ffffff29;
+  background: #15161c66;
+  color: #c2c1cf;
+}
+.compose > .aiSwitch.draft:hover {
+  background: #ffffff1a;
+  border-color: #ffffff3d;
+}
+.compose > .aiSwitch:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }

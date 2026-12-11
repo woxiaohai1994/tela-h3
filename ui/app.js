@@ -164,6 +164,8 @@ let presets,
   slot = "",
   pop = "",
   popupAnchor = null,
+  // #popup 的家：创作栏（#dock）还是面板（dialog，top layer）。
+  popupHome = { host: null, anchored: false },
   drawer = "",
   favorites = new Set(storage("stars", [])),
   onlyStars = false,
@@ -178,7 +180,10 @@ let presets,
   limit = 60,
   hoverTimer,
   hoverVideo,
-  expanded = false;
+  expanded = false,
+  // AI 扩写：{text, draft, root, parent}；aiView 是提示词框里正摆着的那一份。
+  aiPlan = null,
+  aiView = "expanded";
 const prompt = $("#prompt"),
   player = $("#player"),
   viewer = $("#viewer");
@@ -1014,6 +1019,11 @@ function citeIntoPrompt(id) {
     return toast("已填入" + where);
   }
   insertReference(id);
+  // 面板开着时不要动创作栏的折叠状态，引用已经写进左栏原稿了。
+  if (structureOpen()) {
+    if (view === "assets") assetGallery(true);
+    return toast("已引用 " + (referenceTags(refs).get(id) || a.tag) + " 到原稿");
+  }
   unfoldComposer();
   if (view === "assets") assetGallery(true);
   toast("已引用 " + (referenceTags(refs).get(id) || a.tag) + " 到提示词");
@@ -1080,6 +1090,9 @@ function draft() {
       first,
       last,
       frameMode,
+      // 扩写稿和原稿一起存：刷新之后那颗「扩写 / 原稿」按钮还能用。
+      plan: aiPlan?.text ? { text: aiPlan.text, draft: aiPlan.draft || "" } : null,
+      view: aiView,
     }),
   );
 }
@@ -1098,11 +1111,22 @@ function resizePrompt() {
 }
 // 提示词结构面板：六段卡片按当前模型映射成 H3 / 即梦 / 通用格式。
 // 结构解析与映射核心来自主站 video-prompt-structure.js 与 prompt-image-reference-document.js。
+let panelComposer = null; // 面板左栏那枚编辑器，插入素材时认它
 const structurePanel = (window.PromptStructurePanel?.create
   ? PromptStructurePanel.create
   : () => ({ open() {}, close() {}, refresh() {}, isOpen: false }))({
-  getDraft: () => prompt.value,
+  // 面板左栏永远是「原稿」：扩写稿正摆在提示词框里的时候，原稿从 aiPlan 里取，
+  // 面板回写也只更新 aiPlan.draft，别把框里正在看的扩写稿冲掉。
+  getDraft: () => (aiPlan?.text && aiView !== "draft" ? aiPlan.draft || "" : prompt.value),
   setDraft: (text) => {
+    // 原稿只有一份：不管当前显示的是哪份稿子，aiPlan.draft 与提示词框都跟上。
+    if (aiPlan?.text) aiPlan.draft = text;
+    if (aiPlan?.text && aiView !== "draft") {
+      aiChip();
+      // 面板里改的原稿也要落盘：不然关掉面板就刷新，原稿会退回上一版。
+      draft();
+      return;
+    }
     prompt.value = text;
     resizePrompt();
   },
@@ -1119,6 +1143,55 @@ const structurePanel = (window.PromptStructurePanel?.create
   formatFor: () =>
     PromptFormat.formatFor("minimax_h3_local", "minimax-h3", mode()),
   formats: () => PromptFormat.formats,
+  // 扩写已经并进结构面板：面板直接调接口、结果落成六段卡片。
+  expand: (payload) => requestExpand(payload),
+  onAdopt: (text, opts) => adoptExpanded(text, opts),
+  loadProviders: () => loadAiConfig(true),
+  providers: () => aiConfig?.providers || [],
+  getProvider: () => aiProvider,
+  setProvider: (slug) => {
+    if (slug) aiProvider = slug;
+  },
+  getPrevious: () => aiPrevious,
+  getPreviousDraft: () => aiPreviousDraft,
+  onExpanded: (data, meta = {}) => {
+    aiPrevious = data.text || "";
+    if (meta.draft != null) aiPreviousDraft = String(meta.draft);
+  },
+  // 「看个例子」：按当前模式填一条能直接改的示例，解决「不知道写什么」。
+  sampleBrief: () => {
+    const m = mode();
+    if (m === "fl2va")
+      return "首帧里她站在窗边，尾帧她已经坐到桌前；中间转身走过去，镜头缓慢跟移，下午的侧光，5 秒";
+    if (m === "ref2va")
+      return "把 @图1 里的产品放在木桌上，一只手从左边伸进来拿起它，镜头绕着它转半圈，环境安静，6 秒";
+    return "雨夜的便利店门口，女孩把伞递给淋湿的陌生人，镜头慢慢推近，雨声和远处雷声，5 秒";
+  },
+  openSetup: () => openAiSetup(),
+  // 底栏那颗「参数」：开的就是创作栏同一份 #popup（分辨率/时长/推理质量/声音），
+  // 只是临时搬进面板并按按钮定位，扩写完可以直接调参数再「采用并生成」。
+  openParams: (anchor) => openPanelParams(anchor),
+  paramsLabel: () =>
+    [sizePending ? "画幅读取中" : (cfg.size || []).join("×"), secondsLabel(cfg.frames)]
+      .filter(Boolean)
+      .join(" · "),
+  // 面板左栏复用创作栏那套 @ 芯片编辑器，不另写一份。
+  createEditor: (host, hooks) =>
+    (panelComposer = createMentionEditor(host, hooks)),
+  // 面板里的下拉沿用系统样式（listButton + popover 列表），不用浏览器原生 select。
+  listButton: (key, items, value, attrs) => listButton(key, items, value, attrs),
+  thumb: (id) => (asset(id) ? thumb(asset(id)) : ""),
+  // 素材格也复用同一份 referenceTiles()：data-do=remove / sources 都一样，
+  // 点击开大图、悬停出 peek、加号弹来源菜单全走全局委托。
+  tilesHTML: () => referenceTiles(refs, referenceTags(refs), "remove", "sources"),
+  pickFiles: () => $("#files").click(),
+  // 面板关闭/切走时把 @ 弹窗搬回创作栏，避免下次在创作栏打 @ 时被顶到面板里。
+  restoreMention: () => {
+    // 悬停浮层可能挂在面板里，面板一关就得收掉。
+    if (peek.matches(":popover-open")) hidePeek();
+    if (pop === "mention") popup();
+    mountMentionPopup(null);
+  },
   toast,
 });
 function tile(id, label, action) {
@@ -1240,6 +1313,8 @@ function controls() {
   $("#generate").disabled = busy || uploading || sizePending;
   resizePrompt();
   timing();
+  // 面板底栏那颗参数按钮读的是同一份 cfg，参数一变就让它跟着改字。
+  structurePanel?.refreshParams?.();
 }
 // 主按钮文案：胶片框 + 播放键，让主操作更像「出片」而不是提交表单。
 function paintGenerate() {
@@ -1671,12 +1746,15 @@ function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
         box.replaceChildren();
       }
     };
-    if (previous && animate)
+    if (previous && animate) {
       box.animate([open, folded], {
         duration: 135,
         easing: "ease-in",
       }).onfinish = hide;
-    else hide();
+      // 后台标签页会节流动画（currentTime 停在 0），onfinish 永远不来，
+      // 收起的浮层就一直挡在那儿——补一个兜底，别把面板糊死。
+      setTimeout(hide, 240);
+    } else hide();
     return;
   }
   box.hidden = false;
@@ -1723,6 +1801,10 @@ function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
       `<div class="pSection">${pCap("画面")}${sizePanel()}${timePanel()}</div>` +
       `<div class="pSection">${pCap("输出")}${audioPanel()}${batchRow()}</div>` +
       `<div class="pSection">${qualityPanel()}${seedSection()}</div>`;
+  // 面板（dialog）里开参数：把 #popup 搬进 dialog 并按按钮定位。
+  // 注意要在 className 被重写之后再搬，否则 inPanel 会被清掉。
+  if (popupAnchor) mountPopup(popupAnchor, { anchored: pop === "settings" });
+  else applyPopupHome();
   box.classList.toggle("aboveControl", Boolean(popupAnchor));
   syncQualityChoices();
   syncAudioChoices();
@@ -1748,12 +1830,36 @@ function placeAboveControl(surface, anchor, bounds = { left: 0, bottom: innerHei
   surface.style.setProperty("--control-height", top - 16 + "px");
 }
 
+// 面板（dialog）里的锚定浮层：坐标要按 dialog 算 —— #popup 已经搬进 dialog，
+// 绝对定位以 dialog 的 padding box 为准，用视口坐标会整块飘到面板外面去。
+function placeInPanel(surface, anchor, dialog) {
+  const box = dialog.getBoundingClientRect();
+  const r = anchor.getBoundingClientRect();
+  const room = Math.max(220, box.width - 24);
+  const width = Math.min(560, room);
+  surface.style.width = width + "px";
+  const left = Math.max(10, Math.min(box.width - width - 10, r.left - box.left + r.width / 2 - width / 2));
+  surface.style.setProperty("--control-left", left + "px");
+  surface.style.setProperty("--control-bottom", box.bottom - r.top + 9 + "px");
+  // 只向上要空间：浮层必须收在 dialog 里，不能被裁掉一半。
+  surface.style.setProperty("--control-height", Math.max(200, r.top - box.top - 16) + "px");
+}
+
 function positionComposerMenus() {
-  if (popupAnchor) placeAboveControl($("#popup"), popupAnchor, $("#dock").getBoundingClientRect());
+  if (popupAnchor) {
+    const dialog = popupAnchor.closest("dialog");
+    if (dialog) placeInPanel($("#popup"), popupAnchor, dialog);
+    else placeAboveControl($("#popup"), popupAnchor, $("#dock").getBoundingClientRect());
+  }
   if (planner.open && plannerAnchor) placeAboveControl(planner, plannerAnchor);
 }
 window.addEventListener("resize", positionComposerMenus);
 new ResizeObserver(positionComposerMenus).observe($("#dock"));
+// 创作栏和面板共用这一个入口：同一个按钮再点一次就收起来。
+function openPanelParams(anchor) {
+  if (!anchor) return popup("settings", true);
+  popup(pop === "settings" && popupAnchor === anchor ? "" : "settings", false, anchor);
+}
 function setSize(w, h) {
   cfg.aspect = nearest(w / h) || "智能";
   const i =
@@ -1926,6 +2032,8 @@ async function upload(files, select = true, target = slot) {
       drawDrawer();
       $("#drawerBody").scrollTop = 0;
     }
+    // 面板里也能上传素材：传完刷新左栏的素材条与引用标签。
+    structurePanel?.refresh?.();
     return r.assets;
   } finally {
     uploading = false;
@@ -2196,11 +2304,14 @@ function reuse(t, tolerant = false) {
   cfg.seedMode = p.seed < 0 ? "random" : "fixed";
   cfg.batch = 1;
   schedule = "now";
+  // 复用一条带扩写稿的作品：提示词框里直接摆扩写稿（就是当时送进引擎的那份），
+  // 想改原稿点旁边的「扩写 / 原稿」切过去。
   const kept = p.prompt_expanded || "";
   aiPlan = kept
     ? { text: kept, draft: p.prompt_draft || p.original_prompt || "", root: p.version?.root || "", parent: t.id }
     : null;
-  prompt.value = kept ? (p.prompt_draft || workPrompt(p)) : workPrompt(p);
+  aiView = "expanded";
+  prompt.value = kept || workPrompt(p);
   aiChip();
   closeViewer();
   closeDrawer();
@@ -2220,10 +2331,10 @@ async function submit() {
     throw Error("固定种子模式请填写 0 至 2147483647 的整数");
   const p = params();
   p.studio_prompt = true;
-  if (aiPlan?.text) {
-    // 采用扩写稿：直接把 H3 结构交给引擎，不再走工作室编译。
+  if (aiPlan?.text && aiView !== "draft") {
+    // 看着扩写稿点生成：直接把 H3 结构交给引擎，不再走工作室编译。
     p.prompt = aiPlan.text;
-    p.draft = aiPlan.draft || prompt.value.trim();
+    p.draft = aiPlan.draft || "";
     p.expanded = aiPlan.text;
     p.version_root = aiPlan.root || undefined;
     p.version_parent = aiPlan.parent || undefined;
@@ -3753,7 +3864,7 @@ async function action(a, el) {
       return;
     case "params":
     case "settings":
-      popup(pop === "settings" && popupAnchor === el ? "" : "settings", false, el);
+      openPanelParams(el);
       break;
     case "auto":
     case "framesMode":
@@ -3813,6 +3924,10 @@ async function action(a, el) {
       break;
     case "clear":
       prompt.value = "";
+      // 清空就是清干净：扩写稿也一起丢掉，不然框里空的、生成时却还在用扩写稿。
+      aiPlan = null;
+      aiView = "expanded";
+      aiChip();
       popup();
       resizePrompt();
       restoreRange();
@@ -3902,23 +4017,16 @@ async function action(a, el) {
       closeViewer();
       break;
     case "aiOpen":
-      return openAiExpand();
+      // 扩写已并进结构面板：有扩写稿就直接看扩写稿，没有就把光标放进左栏原稿。
+      return structurePanel.open({
+        source: aiPlan?.text ? "expanded" : "draft",
+        focus: "draft",
+      });
+    case "aiSwitch":
+      // 同一枚按钮来回切：扩写稿 ↔ 原稿。
+      return showAiView(aiView === "draft" ? "expanded" : "draft");
     case "structure":
       return structurePanel.open();
-    case "aiDrop":
-      aiPlan = null;
-      aiChip();
-      toast("已还原为原稿");
-      break;
-    case "aiRun":
-      return runAiExpand();
-    case "aiAdopt":
-      return adoptAi(false);
-    case "aiAdoptRun":
-      return adoptAi(true);
-    case "aiClose":
-      aiDialog.close();
-      break;
     case "closeAiSetup":
       aiSetupDialog.close();
       break;
@@ -4008,7 +4116,7 @@ document.addEventListener("click", async (e) => {
   // 悬停面板里的下拉是系统下拉菜单，要放行；面板其它位置仍然不接管点击。
   if (e.target.closest("#refPeek") && !e.target.closest("[data-list]")) return;
   if (e.target.closest("#ask") && !el?.dataset.list) return;
-  if (!e.target.closest("#popup,.controls,#ask,#seedBar") && pop) popup();
+  if (!e.target.closest("#popup,.controls,#ask,#seedBar,.structParams") && pop) popup();
   if (!el) return;
   const d = el.dataset;
   if (d.source) return sourceAction(d.source, el);
@@ -4086,20 +4194,6 @@ document.addEventListener("input", (e) => {
   }
 });
 window.addEventListener("resize", resizePrompt);
-prompt.oninput = () => {
-  resizePrompt();
-  rememberRange();
-  if (
-    !composing &&
-    !frameMode &&
-    savedRange?.startContainer.nodeType === 3 &&
-    savedRange.startContainer.data
-      .slice(0, savedRange.startOffset)
-      .endsWith("@")
-  )
-    popup("mention");
-  else if (pop === "mention") popup();
-};
 document.onkeydown = (e) => {
   if (e.isComposing || composing || lightbox.open || e.defaultPrevented) return;
   if (
@@ -4132,11 +4226,17 @@ document.onkeydown = (e) => {
     }
     return;
   }
+  if (e.key === "Escape" && pop && $("#popup").closest("dialog")) {
+    // 面板里的浮层（@ 列表 / 参数）只收浮层本身，别顺手把整个面板关掉。
+    e.preventDefault();
+    popup();
+    return;
+  }
   if (e.key === "Escape") popup();
   if (
     pop === "mention" &&
     ["ArrowDown", "Enter"].includes(e.key) &&
-    document.activeElement === prompt
+    RefComposer.active()?.isFocused()
   ) {
     e.preventDefault();
     const b = $("#popup button");
@@ -4294,7 +4394,7 @@ function foldComposer() {
   foldTimer = undefined;
   if (!farEnough() || editingComposer()) return;
   if (composer.contains(document.activeElement)) {
-    rememberRange();
+    promptComposer.remember();
     document.activeElement.blur();
   }
   hidePeek();
@@ -4606,7 +4706,15 @@ async function init() {
     last = asset(saved.last)?.id || null;
     frameMode = saved.frameMode;
     prompt.value = remap(saved.text, saved.bindings, referenceTags(refs));
+    // 刷新前存下的扩写稿/原稿一起接回来，不然一刷新就只剩框里那一份了。
+    if (saved.plan?.text) {
+      aiPlan = { text: saved.plan.text, draft: saved.plan.draft || "", root: "", parent: "" };
+      aiView = saved.view === "draft" ? "draft" : "expanded";
+    }
+    aiChip();
   }
+  // 打开页面先记一份快照：之后手改镜头时间，才认得出改的是哪一镜的边界。
+  snapshotTimeline();
   columns();
   controls();
   gallery(true);
@@ -4626,6 +4734,9 @@ listMenu.id = "listMenu";
 listMenu.setAttribute("popover", "manual");
 listMenu.setAttribute("role", "listbox");
 let listAnchor = null;
+// 有些下拉不是「换掉按钮上的值」，而是拿选中项去改别的元素（运镜芯片就是这么用的）：
+// openList 时挂一个回调，选中就直接交给它，不再去动按钮的文字。
+let listPick = null;
 const filters = [
   ["", "全部"],
   ["t2v", "文生视频"],
@@ -4676,18 +4787,34 @@ function closeList(focus = false) {
 }
 function positionList() {
   if (!listAnchor?.isConnected) return closeList();
+  // 下拉如果在弹窗里，可用空间要按弹窗边界算，否则会从面板底部探出去。
+  const scope = listAnchor.closest("dialog");
+  const box = scope ? scope.getBoundingClientRect() : null;
+  const topEdge = box ? box.top : 0;
+  const bottomEdge = box ? box.bottom : innerHeight;
+  const leftEdge = box ? box.left : 0;
+  const rightEdge = box ? box.right : innerWidth;
   const r = listAnchor.getBoundingClientRect(),
-    below = innerHeight - r.bottom - 12,
-    above = r.top - 12;
-  const up = listAnchor.id === "mode" || (below < Math.min(310, listMenu.scrollHeight + 10) && above > below);
-  const w = Math.min(
-    innerWidth - 24,
-    Math.max(listAnchor.id === "mode" ? 202 : 156, r.width),
-  );
+    below = bottomEdge - r.bottom - 12,
+    above = r.top - topEdge - 12;
+  // 面板里的下拉如果落在下半屏，优先向上展开，免得压住底部按钮。
+  const preferUp = box ? r.top - topEdge > bottomEdge - r.bottom : false;
+  const up = listAnchor.id === "mode" || preferUp ||
+    (below < Math.min(310, listMenu.scrollHeight + 10) && above > below);
+  const minWidth = listAnchor.dataset.wide
+    ? 236
+    : listMenu.dataset.key === "camera"
+      ? 280
+      : listMenu.dataset.key?.startsWith("camera")
+        ? 190
+      : listAnchor.id === "mode"
+        ? 202
+        : 156;
+  const w = Math.min(rightEdge - leftEdge - 24, Math.max(minWidth, r.width));
   Object.assign(listMenu.style, {
     width: w + "px",
     maxHeight: Math.min(324, Math.max(96, up ? above : below)) + "px",
-    left: Math.max(12, Math.min(innerWidth - w - 12, r.left)) + "px",
+    left: Math.max(leftEdge + 12, Math.min(rightEdge - w - 12, r.left)) + "px",
     top: up ? "auto" : r.bottom + 7 + "px",
     bottom: up ? innerHeight - r.top + 7 + "px" : "auto",
     transformOrigin: up ? "bottom" : "top",
@@ -4702,7 +4829,7 @@ function showList(el) {
         : JSON.parse(el.dataset.items);
   openList(el, el.dataset.list, items, el.value);
 }
-function openList(el, key, items, value) {
+function openList(el, key, items, value, onPick) {
   $("#toast").hidden = true;
   if (el === listAnchor) {
     closeList();
@@ -4710,6 +4837,7 @@ function openList(el, key, items, value) {
   }
   closeList();
   listAnchor = el;
+  listPick = typeof onPick === "function" ? onPick : null;
   el.setAttribute("aria-expanded", "true");
   el.setAttribute("aria-haspopup", "listbox");
   listMenu.dataset.key = key;
@@ -4717,10 +4845,13 @@ function openList(el, key, items, value) {
     "aria-label",
     el.getAttribute("aria-label") || el.textContent,
   );
+  // items 形如 [值, 文字] 或 [值, 文字, 说明]；值写 null 就是一条分组标题。
   listMenu.innerHTML = items
     .map(
-      ([v, label]) =>
-        `<button role="option" aria-selected="${v === value}" data-value="${esc(v)}">${key === "mode" ? icon(v === "auto" ? "reference" : "keyframes") : ""}${esc(label)}<span class="grow"></span>${v === value ? icon("check") : ""}</button>`,
+      ([v, label, desc]) =>
+        v === null
+          ? `<div class="listGroup" role="presentation">${esc(label)}</div>`
+          : `<button role="option" aria-selected="${v === value}" data-value="${esc(v)}">${key === "mode" ? icon(v === "auto" ? "reference" : "keyframes") : ""}${esc(label)}${desc ? `<small>${esc(desc)}</small>` : ""}<span class="grow"></span>${v === value ? icon("check") : ""}</button>`,
     )
     .join("");
   (document.fullscreenElement || el.closest("dialog") || document.body).append(
@@ -4730,10 +4861,13 @@ function openList(el, key, items, value) {
   positionList();
   const selected =
     listMenu.querySelector("[aria-selected=true]") ||
-    listMenu.firstElementChild;
+    listMenu.querySelector("button[role=option]") || listMenu.firstElementChild;
   selected.focus({ preventScroll: true });
-  listMenu.scrollTop =
-    selected.offsetTop - listMenu.clientHeight / 2 + selected.offsetHeight / 2;
+  // 选中项已经在首屏里就别滚：滚了反而会把菜单最上面的两项挤出去（运镜菜单的幅度/速度入口）。
+  const beyond = selected.offsetTop + selected.offsetHeight > listMenu.clientHeight;
+  listMenu.scrollTop = beyond
+    ? Math.max(0, selected.offsetTop - listMenu.clientHeight / 2 + selected.offsetHeight / 2)
+    : 0;
 }
 
 // ================================================================ 其他来源
@@ -4770,7 +4904,7 @@ function sourceOpen(anchor, now = false, place = "right") {
     sourceMenu.innerHTML =
       `<button role="menuitem" data-source="upload">${icon("upload")}<span class="srcText"><b>上传文件</b><small>从电脑选图片、视频或音频</small></span></button>` +
       `<button role="menuitem" data-source="library">${icon("grid-3x3")}<span class="srcText"><b>素材库</b><small>挑已有的创作和素材</small></span></button>`;
-    (document.fullscreenElement || document.body).append(sourceMenu);
+    (anchor.closest("dialog") || document.fullscreenElement || document.body).append(sourceMenu);
     sourceMenu.showPopover();
     const r = anchor.getBoundingClientRect(),
       w = sourceMenu.offsetWidth,
@@ -5028,7 +5162,10 @@ listMenu.onclick = (e) => {
   const key = listMenu.dataset.key,
     v = item.dataset.value,
     a = listAnchor;
+  const pick = listPick;
   closeList(true);
+  // 自定义下拉（运镜芯片等）：选中项直接交给回调，按钮本身不用改文字。
+  if (pick) return pick(v);
   if (key === "columns") return changeColumns(Number(v));
   if (key === "mode") return action(v, a);
   if (key === "assetFilter") {
@@ -5782,19 +5919,40 @@ document.addEventListener(
   },
   true,
 );
-function chipHTML(a) {
+// label 是芯片上显示的字：素材芯片显示「图1」，主体芯片显示「主体 3」，
+// 两种都带同一张缩略图、同一套外观，只是读到的原文不同（data-chip-raw 负责还原）。
+function chipHTML(a, label) {
+  const name = label == null ? a.tag.slice(1) : String(label);
   return (
     '<span class="refChip" contenteditable="false" tabindex="0" role="button" aria-label="预览' +
-    esc(a.tag) +
+    esc(name) +
     '" data-ref="' +
     esc(a.id) +
     '">' +
     thumb(a) +
     "<span>" +
-    esc(a.tag.slice(1)) +
+    esc(name) +
     "</span></span>"
   );
 }
+// 面板右栏（结构化卡片 / 扩写稿）里的素材名，要和左边提示词框里长得一模一样：
+// 直接把 chipHTML 拼成节点交给 PromptChips，不再自己造一套外观。
+function chipNode(a, tag, label) {
+  const box = document.createElement("span");
+  box.innerHTML = chipHTML({ ...a, tag }, label);
+  return box.firstElementChild;
+}
+function assetOfTag(tag) {
+  const name = referenceName(String(tag || ""));
+  for (const [id, value] of referenceTags(refs)) {
+    if (referenceName(value) === name) return { id, a: asset(id) };
+  }
+  return null;
+}
+PromptChips?.setMediaChip?.((tag, label) => {
+  const hit = assetOfTag(tag);
+  return hit?.a ? chipNode(hit.a, "@" + referenceName(tag), label) : null;
+});
 function previewButton(a, label, className, thumbnailOnly = false) {
   return `<button type="button" class="${className}" data-preview-asset="${esc(a.id)}" data-preview-label="${esc(label)}" aria-label="预览 ${esc(label)}" title="${esc(assetName(a))}">${thumb(a)}${thumbnailOnly ? "" : `<span>${esc(label)}</span>`}</button>`;
 }
@@ -5827,19 +5985,9 @@ function plain(root, tags = referenceTags(refs)) {
   }
   return out.replace(/\u00a0/g, " ");
 }
-Object.defineProperty(prompt, "value", {
-  get() {
-    return plain(prompt);
-  },
-  set(text) {
-    const tags = frameMode ? new Map() : referenceTags(refs);
-    prompt.innerHTML = promptMarkup(readable(text, refs, tags), tags);
-    savedRange = null;
-    prompt.scrollTop = 0;
-  },
-});
-let savedRange = null,
-  composing = false,
+// 提示词编辑器：@ 插入、芯片原子化、纯文本复制交给 RefComposer 工厂。
+// 创作栏的 #prompt 是第一个实例，结构面板左栏会复用同一个工厂。
+let composing = false,
   replacing = "",
   previewAnchor = null,
   openTimer,
@@ -5848,170 +5996,120 @@ function bindingsFor(text, tags = referenceTags(refs)) {
   const used = new Set(text.match(tagPattern) || []);
   return Object.fromEntries([...tags].filter(([, tag]) => used.has(tag)).map(([id, tag]) => [tag, id]));
 }
-function rememberRange() {
-  const s = getSelection();
-  if (!s.rangeCount) return;
-  const r = s.getRangeAt(0);
-  if (prompt.contains(r.commonAncestorContainer)) savedRange = r.cloneRange();
+
+// @ 弹窗 / 参数浮层在 #dock 里是绝对定位；进了面板必须搬进 dialog，
+// 否则会被 top layer 盖住。anchored 版本按锚点位置浮在按钮上方。
+let mentionOwner = null;
+const mentionEditors = new Map();
+// popup() 每次都会重写 #popup 的 className，所以「挂在哪」单独记着，
+// 画完内容再贴一次，不然 inPanel 会被 className 冲掉。
+function applyPopupHome() {
+  const box = $("#popup");
+  const host = popupHome.host || dock;
+  if (host === dock) {
+    if (box.parentElement !== dock) dock.insertBefore(box, dock.firstChild);
+  } else if (box.parentElement !== host) host.append(box);
+  const inPanel = host !== dock;
+  box.classList.toggle("inPanel", inPanel);
+  box.classList.toggle("anchored", inPanel && popupHome.anchored);
+  // 锚定浮层量过宽度，回到自由布局（@ 列表按 left/right 居中）前先清掉。
+  if (!popupHome.anchored) box.style.width = "";
 }
-document.addEventListener("selectionchange", rememberRange);
+function mountPopup(anchor, { anchored = false } = {}) {
+  const dialog = anchor?.closest("dialog") || null;
+  popupHome = { host: dialog || dock, anchored: Boolean(dialog) && anchored };
+  applyPopupHome();
+  return dialog;
+}
+function mountMentionPopup(editor) {
+  mountPopup(editor?.host || null);
+}
+function openMention(editor) {
+  mentionOwner = editor;
+  mountMentionPopup(editor);
+  popup("mention");
+}
+function closeMention() {
+  if (pop === "mention") popup();
+}
+
+function createMentionEditor(host, hooks = {}) {
+  const editor = RefComposer.create({
+    host,
+    getTags: () => (frameMode ? new Map() : referenceTags(refs)),
+    getAsset: (id) => asset(id),
+    thumbHTML: (a) => thumb(a),
+    readable: (text) =>
+      readable(text, frameMode ? [] : refs, frameMode ? new Map() : referenceTags(refs)),
+    canMention: () => !frameMode,
+    isMentionOpen: () => pop === "mention" && mentionOwner === editor,
+    onMention: () => openMention(editor),
+    onMentionClose: () => {
+      if (mentionOwner === editor) closeMention();
+    },
+    onChipClick: (chip) => hooks.onChipClick?.(chip, editor),
+    onComposition: (on) => {
+      composing = on;
+    },
+    onBeforeFocus: () => {
+      if (host === prompt) unfoldComposer();
+    },
+    onChange: () => hooks.onChange?.(editor),
+    onResize: () => hooks.onResize?.(editor),
+    onFocus: () => hooks.onFocus?.(editor),
+    onBlur: () => hooks.onBlur?.(editor),
+    onKeyDown: (event, instance) => hooks.onKeyDown?.(event, instance),
+  });
+  mentionEditors.set(host, editor);
+  return editor;
+}
+
+const promptComposer = createMentionEditor(prompt, {
+  onChange: () => resizePrompt(),
+  onResize: () => resizePrompt(),
+});
+
 function restoreRange() {
-  const empty = !prompt.value;
-  const top = prompt.scrollTop;
-  const hasRange = !empty && savedRange && prompt.contains(savedRange.commonAncestorContainer);
-  const r = hasRange ? savedRange.cloneRange() : document.createRange();
-  if (!hasRange) {
-    r.selectNodeContents(prompt);
-    r.collapse(empty);
-  }
-  unfoldComposer();
-  prompt.focus({ preventScroll: true });
-  const s = getSelection();
-  s.removeAllRanges();
-  s.addRange(r);
-  savedRange = r.cloneRange();
-  prompt.scrollTop = hasRange ? top : empty ? 0 : prompt.scrollHeight;
-  if (empty) prompt.scrollLeft = 0;
-  return r;
+  return promptComposer.restore(true);
+}
+// 面板开着时，@ / 悬停引用 / 素材库选中都往左栏原稿里写；否则照旧写创作栏。
+// 两个框是同一份编辑器代码，只是当前目标不同。
+function structureOpen() {
+  return Boolean(document.querySelector(".structPanel[open]") && panelComposer);
+}
+function targetComposer() {
+  if (structureOpen()) return panelComposer;
+  return RefComposer.active() || promptComposer;
 }
 function insertReference(id, mention = false) {
   const a = asset(id);
   if (!a || frameMode) return;
   if (!refs.includes(id)) refs.push(id);
-  const r = restoreRange();
-  if (mention && r.startContainer.nodeType === 3) {
-    const prefix = r.startContainer.data
-      .slice(0, r.startOffset)
-      .match(/@(?:图|视频|音频)?\d*$/);
-    if (prefix) r.setStart(r.startContainer, r.startOffset - prefix[0].length);
-  }
-  document.execCommand(
-    "insertHTML",
-    false,
-    chipHTML({ ...a, tag: referenceTags(refs).get(id) }).replace(
-      'class="refChip"',
-      'class="refChip" data-inserted="1"',
-    ) + "&#32;",
-  );
-  const inserted = prompt.querySelector("[data-inserted]");
-  if (inserted) {
-    delete inserted.dataset.inserted;
-    const tail = inserted.nextSibling,
-      caret = document.createRange();
-    if (tail?.nodeType === 3)
-      caret.setStart(tail, /^[\s\u00a0]/.test(tail.data) ? 1 : 0);
-    else caret.setStartAfter(inserted);
-    caret.collapse(true);
-    const selection = getSelection();
-    selection.removeAllRanges();
-    selection.addRange(caret);
-  }
-  rememberRange();
+  targetComposer().insertRef(id, { mention });
   popup();
   controls();
+  if (structureOpen()) structurePanel?.refresh?.();
 }
 function chipify() {
-  if (composing || frameMode) return;
-  const tags = referenceTags(refs);
-  const walker = document.createTreeWalker(prompt, NodeFilter.SHOW_TEXT),
-    nodes = [];
-  while (walker.nextNode())
-    if (
-      !walker.currentNode.parentElement.closest(".refChip") &&
-      walker.currentNode.data.match(tagPattern)
-    )
-      nodes.push(walker.currentNode);
-  for (const n of nodes) {
-    const t = document.createElement("template");
-    t.innerHTML = promptMarkup(n.data, tags);
-    if (t.content.querySelector(".refChip")) n.replaceWith(t.content);
-  }
-  resizePrompt();
+  promptComposer.chipify();
 }
-prompt.addEventListener("compositionstart", () => (composing = true));
-prompt.addEventListener("compositionend", () => {
-  composing = false;
-  resizePrompt();
-});
-prompt.addEventListener("blur", () => {
-  if (pop !== "mention") chipify();
-});
-prompt.addEventListener("beforeinput", (e) => {
-  if (
-    e.isComposing ||
-    !["deleteContentBackward", "deleteContentForward"].includes(e.inputType)
-  )
-    return;
-  const sel = getSelection();
-  if (!sel.isCollapsed || !sel.rangeCount) return;
-  const r = sel.getRangeAt(0),
-    n = r.startContainer,
-    i = r.startOffset,
-    back = e.inputType === "deleteContentBackward";
-  const adjacent =
-    n.nodeType === 3
-      ? back && i === 0
-        ? n.previousSibling
-        : !back && i === n.length
-          ? n.nextSibling
-          : null
-      : n.childNodes[i - (back ? 1 : 0)];
-  if (adjacent?.classList?.contains("refChip")) {
-    e.preventDefault();
-    r.selectNode(adjacent);
-    document.execCommand("delete");
-  }
-});
-prompt.addEventListener("paste", (e) => {
-  const plainText = e.clipboardData.getData("text/plain");
-  if (!plainText && e.clipboardData.files.length) return;
-  e.preventDefault();
-  const tags = frameMode ? new Map() : referenceTags(refs);
-  const text = readable(plainText, refs, tags).replace(/\r\n?/g, "\n");
-  document.execCommand(
-    "insertHTML",
-    false,
-    promptMarkup(text, tags).replaceAll("\n", "<br>"),
-  );
-  chipify();
-});
-for (const type of ["copy", "cut"])
-  prompt.addEventListener(type, (e) => {
-    const s = getSelection();
-    if (!s.rangeCount || s.isCollapsed) return;
-    e.preventDefault();
-    e.clipboardData.setData(
-      "text/plain",
-      plain(s.getRangeAt(0).cloneContents()),
-    );
-    if (type === "cut") document.execCommand("delete");
-  });
-prompt.addEventListener("keydown", (e) => {
-  if (e.isComposing || composing) return;
-  if (
-    e.key === "Enter" &&
-    !e.ctrlKey &&
-    !e.metaKey &&
-    !e.target.closest(".refChip") &&
-    pop !== "mention"
-  ) {
-    e.preventDefault();
-    document.execCommand("insertLineBreak");
-  }
-});
 function removeReference(id) {
   changeReferences(refs.filter((x) => x !== id));
+  if (structureOpen()) structurePanel?.refresh?.();
 }
 function changeReferences(next, replacement) {
-  const text = prompt.value;
+  // 面板开着时改的是左栏原稿，别去动背后创作栏里的那份。
+  const ed = targetComposer();
+  const text = ed.value;
   const bindings = bindingsFor(text);
   refs = next;
   const tags = referenceTags(refs);
-  prompt.value = text.replace(tagPattern, (tag) => {
+  ed.value = text.replace(tagPattern, (tag) => {
     const id = bindings[tag];
     if (!id) return tag;
     return tags.get(replacement?.get(id) || id) || "";
   });
+  if (ed === promptComposer) resizePrompt();
 }
 function replaceReference(old, id) {
   if (!asset(id) || !refs.includes(old))
@@ -6022,7 +6120,8 @@ function replaceReference(old, id) {
   changeReferences(refs.map((x) => x === old ? id : x), new Map([[old, id]]));
   closeDrawer();
   controls();
-  reveal($("#inputs"), 4);
+  if (structureOpen()) structurePanel?.refresh?.();
+  else reveal($("#inputs"), 4);
 }
 function updateReferenceMarkers() {
   const strip = $("#inputs");
@@ -6251,64 +6350,199 @@ function placePeek() {
   const r = previewAnchor.getBoundingClientRect(),
     w = peek.offsetWidth,
     h = peek.offsetHeight;
+  // 浮层挂在面板 / 成片续写弹窗里时，按那个 dialog 的边界收一收，
+  // 免得 popover 跑到面板外面、压在背后被遮罩的页面上。
+  const box = previewAnchor.closest("dialog")?.getBoundingClientRect() || null;
+  const minLeft = box ? box.left + 8 : 10;
+  const maxLeft = box ? box.right - w - 8 : innerWidth - w - 10;
+  const preferred = r.left + r.width / 2 - w / 2;
   peek.style.left =
-    Math.max(10, Math.min(innerWidth - w - 10, r.left + r.width / 2 - w / 2)) +
+    Math.max(10, Math.min(innerWidth - w - 10, Math.max(minLeft, Math.min(maxLeft, preferred)))) +
     "px";
-  peek.style.top =
-    (r.top >= h + 16
-      ? r.top - h - 9
-      : Math.max(8, Math.min(innerHeight - h - 8, r.bottom + 9))) + "px";
+  const topBound = box ? Math.max(8, box.top + 8) : 8;
+  const bottomBound = box ? Math.min(innerHeight - 8, box.bottom - 8) : innerHeight - 8;
+  let top = r.top >= h + 16 ? r.top - h - 9 : r.bottom + 9;
+  if (top + h > bottomBound) top = bottomBound - h;
+  peek.style.top = Math.max(topBound, Math.min(innerHeight - h - 8, top)) + "px";
 }
 // 素材使用规则：悬停素材时直接写「这条素材在片子里干什么」。
-// 规则写进【参考保留】段，和主站 ReferenceImageHover 的使用规则对齐。
+// 词表与写法都走主站那份规范（reference-rules.js → VideoPromptStructure / ReferencePreparation）：
+// 保留方式按素材类型给（图/视频：完整保留…；音频：完整沿用…），参考角色用素材参考预置。
+// 读写的是「你正在看的那份稿子」：面板右栏卡片 / 扩写视图下的提示词框 → 扩写稿，
+// 面板左栏原稿 / 原稿视图 → 原稿；两份稿子里都有这条规则时一起对齐。
 function referenceRuleLabel(id) {
   return referenceTags(refs).get(id) || asset(id)?.tag || "";
 }
-function shotNumbers() {
-  const nodes = [{ type: "text", text: prompt.value }];
+function shotNumbers(text) {
+  // 镜头号取并集：正文里排过时码的镜头，加上任何地方出现过的 [Shot N] / 【镜头 N】
+  // （参考保留行里引用到的镜头也要能勾选，不然那条规则就改不全）。
+  const value = String(text || "");
+  const nodes = [{type: "text", text: value}];
   const timing = VideoPromptStructure?.shotTimes?.(nodes);
-  if (timing?.shots?.length) return timing.shots.map((_, i) => i + 1);
-  return [...new Set([...prompt.value.matchAll(/【镜头\s*(\d+)】/g)].map((m) => +m[1]))];
+  const found = new Set((timing?.shots || []).map((_, i) => i + 1));
+  for (const m of value.matchAll(/【镜头\s*(\d+)】|\[Shot\s*(\d+)\]/g))
+    found.add(Number(m[1] || m[2]));
+  return [...found].filter(Number.isFinite).sort((a, b) => a - b);
 }
-function rulesPanel(a) {
-  if (typeof ReferenceRules === "undefined" || !window.VideoPromptStructure) return null;
-  const label = referenceRuleLabel(a.id);
+/** 悬停的芯片属于哪份稿子。 */
+function retentionTarget(anchor) {
+  // 面板里分两栏：右栏卡片跟着面板当前内容（扩写稿 / 原稿），左栏永远是原稿。
+  if (anchor?.closest?.(".structPanel")) {
+    if (anchor.closest('[data-struct="sections"]'))
+      return structurePanel?.currentSource?.() === "expanded" ? "expanded" : "draft";
+    return "draft";
+  }
+  return aiPlan?.text && aiView !== "draft" ? "expanded" : "draft";
+}
+/** 原稿那份文字：面板开着时永远是左栏编辑器（左栏就是原稿），否则看创作栏现在显示哪份。 */
+function draftTextNow() {
+  if (structureOpen() && structurePanel?.editor) return structurePanel.editor.value;
+  return aiPlan?.text && aiView !== "draft" ? aiPlan.draft || "" : prompt.value;
+}
+function retentionDraftText() {
+  return draftTextNow();
+}
+function writeRetentionDraft(text) {
+  // 原稿只有一份：显示在原稿视图时它就在提示词框里，显示在扩写稿时它在 aiPlan.draft 里，
+  // 两个地方都要跟着改，不然切个视图就丢。
+  if (aiPlan?.text) aiPlan.draft = text;
+  if (structureOpen()) {
+    structurePanel?.replaceSource?.(text, "draft");
+    return;
+  }
+  if (aiPlan?.text && aiView !== "draft") {
+    draft();
+    aiChip();
+    return;
+  }
+  prompt.value = text;
+  resizePrompt();
+}
+function writeRetentionExpanded(text) {
+  if (!aiPlan?.text) return;
+  aiPlan.text = text;
+  if (aiView !== "draft") {
+    prompt.value = text;
+    resizePrompt();
+  }
+  draft();
+  aiChip();
+  if (structureOpen()) structurePanel?.replaceSource?.(text, "expanded");
+}
+/** 这条素材在扩写稿里被哪些主体引用（规范里的「定义来源」）。 */
+function subjectScopeText() {
+  const text = aiPlan?.text || "";
+  const start = /^[ \t]*subject_definitions[ \t]*:/mi.exec(text);
+  if (!start) return "";
+  const rest = text.slice(start.index + start[0].length);
+  const end = rest.search(
+    /^[ \t]*(?:summary|retention_analysis|detailed_description|integrated_multimodal_description|overall_soundscape|non_diegetic_music)[ \t]*:/mi,
+  );
+  return end < 0 ? rest : rest.slice(0, end);
+}
+function subjectOwners(id) {
+  const label = referenceRuleLabel(id);
+  if (!label || !aiPlan?.text) return [];
+  const body = subjectScopeText();
+  if (!body) return [];
+  const tag = ReferenceRules.englishOwner(label).toLowerCase();
+  const heads = [...body.matchAll(/<Subject\s+([1-9]\d*)>/gi)];
+  const out = [];
+  heads.forEach((head, index) => {
+    const to = index + 1 < heads.length ? heads[index + 1].index : body.length;
+    const block = body.slice(head.index, to);
+    if (block.toLowerCase().includes(tag) && !out.includes(+head[1])) out.push(+head[1]);
+  });
+  return out;
+}
+/** 写进哪一行：中文稿用 @图1，英文稿优先用引用它的主体 <Subject N>。 */
+function ruleOwnerFor(id, label, target) {
+  if (target !== "expanded") return "@" + label;
+  const subjects = subjectOwners(id);
+  if (subjects.length) return "<Subject " + subjects[0] + ">";
+  return ReferenceRules.englishOwner(label);
+}
+/** 一份稿子里这条素材的规则（没有就是 null）。 */
+function ruleIn(text, keys) {
+  const map = ReferenceRules.parse(text);
+  const key = keys.find((item) => map.has(item));
+  return key ? { key, rule: map.get(key) } : null;
+}
+/**
+ * 这条素材的「一份数据」：中文稿那条规则 + 英文稿那条规则 + 合并后的结果。
+ * 素材使用规则从始至终只有一条，分在几个地方显示而已 ——
+ * 悬停卡片、正文的参考保留段、面板各个卡片读的都是这里。
+ */
+function assetRuleState(id, label) {
+  const keys = [ReferenceRules.ownerKey("@" + label), ReferenceRules.ownerKey(label)];
+  subjectOwners(id).forEach((n) => keys.push("主体" + n));
+  const draft = draftTextNow();
+  const expanded = aiPlan?.text || "";
+  const zh = ruleIn(draft, keys);
+  const en = ruleIn(expanded, keys);
+  return { keys, draft, expanded, zh, en, merged: ReferenceRules.merge(zh?.rule, en?.rule) };
+}
+function rulesPanel(a, anchor) {
+  if (typeof ReferenceRules === "undefined" || typeof ReferenceRules.parse !== "function") return null;
+  // 素材标签本身可能带 @（@图1），规则行里再拼一次就成了 @@图1，这里先去掉。
+  const label = String(referenceRuleLabel(a.id) || "").replace(/^@/, "");
   if (!label) return null;
-  const rules = ReferenceRules.parse(prompt.value);
-  const saved = rules.get(label) || { shots: [], mode: "", role: "", note: "" };
-  const shots = shotNumbers();
-  const roleOptions = [["", "不指定"], ...ReferenceRules.roles.map((r) => [r, r])];
+  const target = retentionTarget(anchor);
+  const st = assetRuleState(a.id, label);
+  // 合并后的那一条：两份稿子各写了一半也当成一条看，空缺的字段由另一份补上。
+  const merged = st.merged || { shots: [], mode: "", role: "", note: "" };
+  // 备注按语言存，但同一份数据：当前这份稿子没有说明时用另一份的顶上。
+  const ownNote = target === "expanded" ? st.en?.rule.note : st.zh?.rule.note;
+  const otherNote = target === "expanded" ? st.zh?.rule.note : st.en?.rule.note;
+  const noteValue = ownNote || otherNote || "";
+  const found = Boolean(st.zh || st.en);
+
+  const kind = a.kind === "audio" ? "audio" : "image";
+  const modeOptions = ReferenceRules.modesFor(kind);
+  // 旧稿里写的是另一组词（比如图片写了「完整沿用」）也要能看见、能保留。
+  if (merged.mode && !modeOptions.some(([key]) => key === merged.mode))
+    modeOptions.push([merged.mode, ReferenceRules.modeLabel(merged.mode)]);
+  const roleItems = ReferenceRules.roleOptions().map(([value, name, group]) => [value, group + " · " + name]);
+  const roleValue = merged.role || "";
+  // 适用镜头取两份稿子的并集：时间轴是同一根，镜头号当然也是同一套。
+  const shots = [...new Set([...shotNumbers(st.draft), ...shotNumbers(st.expanded)])].sort((x, y) => x - y);
+  // 规则行没写镜头范围＝整条时间线都用（H3 里就是 throughout all shots），默认三个镜头全亮。
+  const activeShots = merged.shots.length ? merged.shots : shots;
+  const hint = roleValue ? ReferenceRules.roleInstruction(roleValue) : "";
+
   const wrap = document.createElement("div");
   wrap.className = "peekRules";
   wrap.innerHTML =
     '<div class="prRow"><span>保留方式</span><div class="prChoices" data-pr="modes">' +
-    ReferenceRules.modes
+    modeOptions
       .map(
-        (m) =>
-          `<button type="button" data-mode="${esc(m)}" class="${saved.mode === m ? "on" : ""}">${esc(m)}</button>`,
+        ([key, name]) =>
+          `<button type="button" data-mode="${esc(key)}" class="${merged.mode === key ? "on" : ""}">${esc(name)}</button>`,
       )
       .join("") +
     "</div></div>" +
     '<div class="prRow"><span>参考角色</span>' +
-    listButton("role", roleOptions, saved.role, ' data-pr="role"') +
+    listButton("role", [["", "不指定"], ...roleItems], roleValue, ' data-pr="role"') +
     "</div>" +
     (shots.length
       ? '<div class="prRow"><span>适用镜头</span><div class="prShots" data-pr="shots">' +
         shots
           .map(
             (n) =>
-              `<button type="button" data-shot="${n}" class="${saved.shots.includes(n) ? "on" : ""}">镜头 ${n}</button>`,
+              `<button type="button" data-shot="${n}" class="${activeShots.includes(n) ? "on" : ""}">镜头 ${n}</button>`,
           )
           .join("") +
         "</div></div>"
       : "") +
-    '<label class="prRow"><span>备注</span><input data-pr="note" spellcheck="false" placeholder="保留哪些特征…" value="' +
-    esc(saved.note || "") +
-    '"></label>' +
+    '<label class="prRow"><span>备注</span><input data-pr="note" spellcheck="false" placeholder="' +
+    esc(hint || "保留哪些特征…") +
+    '" value="' + esc(noteValue) + '"></label>' +
+    '<p class="prHint" data-pr="hint"' + (hint ? "" : " hidden") + ">" + esc(hint) + "</p>" +
     '<div class="prActions"><button type="button" data-pr="save" class="primary">写入参考保留</button>' +
-    (rules.has(label) ? '<button type="button" data-pr="remove">移除</button>' : "") +
+    (found ? '<button type="button" data-pr="remove">移除</button>' : "") +
     "</div>";
-  const state = { shots: [...saved.shots], mode: saved.mode, role: saved.role };
+
+  const state = {shots: [...activeShots], mode: merged.mode || "", role: roleValue};
   const modes = wrap.querySelector('[data-pr="modes"]');
   modes.onclick = (e) => {
     const b = e.target.closest("[data-mode]");
@@ -6320,6 +6554,14 @@ function rulesPanel(a) {
   };
   wrap.querySelector('[data-pr="role"]').onchange = (e) => {
     state.role = e.target.value;
+    const hintNode = wrap.querySelector('[data-pr="hint"]');
+    const instruction = state.role ? ReferenceRules.roleInstruction(state.role) : "";
+    if (hintNode) {
+      hintNode.textContent = instruction;
+      hintNode.hidden = !instruction;
+    }
+    const note = wrap.querySelector('[data-pr="note"]');
+    if (note) note.placeholder = instruction || "保留哪些特征…";
   };
   const shotsHost = wrap.querySelector('[data-pr="shots"]');
   if (shotsHost)
@@ -6335,22 +6577,137 @@ function rulesPanel(a) {
         .forEach((x) => x.classList.toggle("on", state.shots.includes(+x.dataset.shot)));
     };
   const write = (remove) => {
-    const rule = {
-      label,
-      shots: state.shots,
-      mode: state.mode,
-      role: state.role,
-      note: wrap.querySelector('[data-pr="note"]').value.trim(),
-    };
-    prompt.value = ReferenceRules.apply(prompt.value, rule, { remove });
-    resizePrompt();
-    hidePeek();
+    const note = wrap.querySelector('[data-pr="note"]').value.trim();
+    // 选满整条时间线就等于「没限定范围」：不写镜头范围，正文和卡片都干净。
+    const scope = shots.length && state.shots.length === shots.length ? [] : state.shots;
+    // 说明按语言存：正在改的那份用输入框里的新值，另一份保留它自己的（没写过就空着，
+    // 显示时用另一份顶上），别把英文说明塞进中文稿、也别把中文说明塞进英文稿。
+    const zhNote = target === "draft" ? note : st.zh?.rule.note || "";
+    const enNote = target === "expanded" ? note : st.en?.rule.note || "";
+    // 中文稿：@图1（[镜头 1]）：参考角色 · 完整保留 - 说明
+    const nextDraft = ReferenceRules.apply(
+      st.draft,
+      {owner: "@" + label, label, shots: scope, mode: state.mode, role: state.role, note: zhNote},
+      {remove, dialect: "chinese"},
+    );
+    writeRetentionDraft(nextDraft);
+    // 英文稿：<Subject 1> (appears in [Shot 1]): fully_preserved - note
+    // 两份一起写，这样不管从哪个地方看，读到的都是同一条规则。
+    if (st.expanded) {
+      const nextEn = ReferenceRules.apply(
+        st.expanded,
+        {
+          owner: ruleOwnerFor(a.id, label, "expanded"),
+          label,
+          shots: scope,
+          mode: state.mode,
+          role: "",
+          note: enNote,
+        },
+        {remove, dialect: "english"},
+      );
+      writeRetentionExpanded(nextEn);
+    }
+    // 卡片不收起：就地重画成刚写进去的样子，接着还能改（同一份数据，改哪都一样）。
+    refreshPeek();
     toast(remove ? "已移除 " + label + " 的使用规则" : "已写入 " + label + " 的使用规则");
   };
   wrap.querySelector('[data-pr="save"]').onclick = () => write(false);
   wrap.querySelector('[data-pr="remove"]')?.addEventListener("click", () => write(true));
   return wrap;
 }
+
+/** 开着的浮层就地重画规则卡：同一份数据，改一处别处立刻跟上。 */
+function refreshPeek() {
+  if (!previewAnchor?.isConnected || !peek.matches(":popover-open")) return;
+  const a = asset(previewAnchor.dataset.ref || previewAnchor.dataset.id);
+  const old = peek.querySelector(".peekRules");
+  if (!a || !old) return;
+  const next = rulesPanel(a, previewAnchor);
+  if (!next) return;
+  old.replaceWith(next);
+  placePeek();
+}
+
+/** 素材标签 → 素材（规则行里的「主体 N」要反查是哪份素材定义出来的）。 */
+function assetOfRuleKey(key) {
+  const media = /^(图|视频|音频)(\d+)$/u.exec(String(key || ""));
+  if (media) return assetOfTag(media[1] + media[2])?.a || null;
+  const subject = /^主体(\d+)$/u.exec(String(key || ""));
+  if (!subject) return null;
+  const number = Number(subject[1]);
+  for (const id of refs) {
+    const a = asset(id);
+    if (a && subjectOwners(id).includes(number)) return a;
+  }
+  return null;
+}
+
+/** 这枚芯片属于哪条规则：往前把同一行的正文读出来，行首写着素材名。 */
+function ruleOfChip(node) {
+  if (typeof ReferenceRules === "undefined") return null;
+  const prefix = window.PromptChips?.textBefore?.(node) || "";
+  const raw = String(node?.dataset?.chipRaw || "");
+  const line = prefix.slice(prefix.lastIndexOf("\n") + 1) + raw;
+  return ReferenceRules.parseLine(line);
+}
+
+/** 保留方式改了：另一份稿子里同一素材那条规则也改（素材一份，规则也就一条）。 */
+function syncRetentionMode(which, key, mode) {
+  const a = assetOfRuleKey(key);
+  if (!a) return;
+  const other = which === "expanded" ? "draft" : "expanded";
+  const text = other === "expanded" ? aiPlan?.text || "" : draftTextNow();
+  if (!text) return;
+  const label = String(referenceRuleLabel(a.id) || "").replace(/^@/, "");
+  const keys = [ruleOwnerFor(a.id, label, other), "@" + label, label].map((item) =>
+    ReferenceRules.ownerKey(item),
+  );
+  subjectOwners(a.id).forEach((n) => keys.push("主体" + n));
+  const map = ReferenceRules.parse(text);
+  const hit = keys.find((item) => map.has(item));
+  if (!hit) return;
+  const prev = map.get(hit);
+  if (prev.mode === mode) return;
+  const next = ReferenceRules.apply(
+    text,
+    {...prev, owner: prev.owner, mode},
+    {dialect: other === "expanded" ? "english" : "chinese"},
+  );
+  if (next !== text) applyTimelineText(other, next);
+}
+
+/** 保留方式芯片换词：只改这一枚芯片的文字，正文其余字符一个都不动。 */
+function applyRetention(node, value) {
+  // 先认清楚这枚芯片属于哪条规则，再动它自己的文字。
+  const rule = ruleOfChip(node);
+  const raw = String(node?.dataset?.chipRaw || "");
+  const localized = /^【/.test(raw);
+  const english = /^[a-z_]+$/i.test(raw);
+  const label = ReferenceRules.modeLabel(value);
+  const nextRaw = english ? value : localized ? "【" + label + "】" : label;
+  node.dataset.chipRaw = nextRaw;
+  if (node.dataset.videoPromptMarker !== undefined) node.dataset.videoPromptMarker = nextRaw;
+  node.textContent = label;
+  node.dispatchEvent(new Event("input", {bubbles: true}));
+  if (rule) syncRetentionMode(currentScript(node.closest(".structChipEditor")), rule.key, value);
+  refreshPeek();
+  toast("保留方式改为「" + label + "」");
+}
+
+/** 点保留方式芯片出的菜单：词表还是主站那一份（图片/视频一组、音频一组）。 */
+function retentionMenu(node) {
+  if (typeof ReferenceRules === "undefined") return;
+  const rule = ruleOfChip(node);
+  if (!rule) return toast("这枚保留方式不在一行「参考保留」里");
+  const a = assetOfRuleKey(rule.key);
+  const items = [[null, "保留方式"]];
+  ReferenceRules.modesFor(a?.kind === "audio" ? "audio" : "image").forEach(([key, name]) =>
+    items.push([key, name]),
+  );
+  openList(node, "retention", items, rule.mode, (value) => applyRetention(node, value));
+}
+
 function showPeek(anchor) {
   const id = anchor.dataset.ref || anchor.dataset.id,
     a = asset(id);
@@ -6363,7 +6720,10 @@ function showPeek(anchor) {
   const editing=continuationDialog.contains(anchor);
   const label =
     anchor.querySelector("span")?.textContent || referenceName(a.tag);
-  const parent = editing ? continuationDialog : history ? viewer : document.body;
+  // peek 是 popover：挂在 modal dialog 外面时会被判成 inert，showPopover 会抛错，
+  // 所以谁在 top layer，就挂到谁身上（面板 / 成片续写弹窗）。
+  const inDialog = anchor.closest("dialog");
+  const parent = inDialog || (history ? viewer : document.body);
   if (peek.parentNode !== parent) parent.append(peek);
   // 名字和素材编号不摆在浮层里；点顶部画面就直接走现有的预览弹窗。
   const openable = a.kind !== "audio";
@@ -6388,7 +6748,7 @@ function showPeek(anchor) {
       .forEach((b) => b.remove());
   // 创作栏里的素材可以就地写使用规则；成片详情里只做预览。
   const composer = !history && !editing;
-  const rules = composer ? rulesPanel(a) : null;
+  const rules = composer ? rulesPanel(a, anchor) : null;
   if (rules) peek.append(rules);
   peek.dataset.sticky = rules ? "1" : "";
   if (!peek.matches(":popover-open")) peek.showPopover();
@@ -6396,7 +6756,7 @@ function showPeek(anchor) {
   reveal(peek, 7);
 }
 const anchorSelector =
-  "#inputs .tile.filled,#editRefs .tile.filled,#continuationPrompt .refChip[data-ref],#prompt .refChip,#details .refChip";
+  "#inputs .tile.filled,#editRefs .tile.filled,#continuationPrompt .refChip[data-ref],#prompt .refChip,#details .refChip,.structCompose .tile.filled,.structCompose .refChip,.structChipEditor .refChip[data-ref]";
 document.addEventListener("focusin", (e) => {
   const a = e.target.closest(anchorSelector);
   if (a && a !== previewFocus && a.matches(":focus-visible")) showPeek(a);
@@ -6431,7 +6791,8 @@ document.addEventListener(
   true,
 );
 document.addEventListener("keydown", (e) => {
-  const a = e.target.closest(anchorSelector);
+  // 事件目标不一定是元素（合成事件可能落在 document 上），先兜住再找锚点。
+  const a = e.target instanceof Element ? e.target.closest(anchorSelector) : null;
   if (a && !a.matches("button") && ["Enter", " "].includes(e.key)) {
     e.preventDefault();
     a.click();
@@ -6537,13 +6898,75 @@ lightbox.onclose = () => {
 window.addEventListener("resize", hidePeek);
 window.addEventListener("resize", () => sizePreview());
 $("#inputs").addEventListener("scroll", hidePeek);
+let timelineTimer = null; // 手改正文后延后一拍再补位，别在打字途中动正文
 prompt.addEventListener("scroll", hidePeek);
 prompt.addEventListener("input", () => {
-  if (aiPlan && prompt.value.trim() !== (aiPlan.draft || "").trim()) {
-    aiPlan = null;
-    aiChip();
+  // 补位排在前面：还没有扩写稿的时候也要能补。
+  clearTimeout(timelineTimer);
+  timelineTimer = setTimeout(normalizeTimeline, 600);
+  if (!aiPlan?.text) return;
+  // 在原稿上改就更新原稿，在扩写稿上改就更新扩写稿：两份都留着，切回来还是自己那份。
+  if (aiView === "draft") aiPlan.draft = prompt.value;
+  else if (prompt.value.trim() !== aiPlan.text.trim()) {
+    aiPlan.text = prompt.value;
+    aiPrevious = prompt.value;
   }
 });
+
+/**
+ * 分镜是时间线上首尾相接的片段，任何一处改动都重新铺一遍时间线：
+ *   · 删了一镜 → 后面整串补位（编号 1..N，时间无缝接上）；
+ *   · 改某镜时间 → 左边那镜按新边界调长度，它自己和后面按各自长度顺延；
+ * 总长跟着变，系统时长吸附到不小于总长的最近档位（5+17i 帧）。
+ */
+let timelineSeen = {draft: null, expanded: null}; // 上一次的镜头快照，用来分辨「删了一镜」和「改了哪一镜的起点」
+/** 记下两份稿子当前的镜头快照：改之前先有一份，才认得出改的是哪一条边界。 */
+function snapshotTimeline() {
+  const T = window.H3Timeline;
+  if (!T) return;
+  const sources = {draft: aiPlan?.draft || prompt.value, expanded: aiPlan?.text || ""};
+  for (const [key, text] of Object.entries(sources)) {
+    const shots = T.parse(text || "");
+    timelineSeen[key] = shots.map((shot) => ({number: shot.number, start: shot.start, dur: shot.dur}));
+  }
+}
+function normalizeTimeline() {
+  const T = window.H3Timeline;
+  if (!T) return;
+  // 只有一份稿子的时候，改的就是「原稿」——别当成扩写稿写进不存在的 aiPlan 里。
+  const which = aiView === "draft" || !aiPlan?.text ? "draft" : "expanded";
+  const text = prompt.value;
+  const shots = T.parse(text);
+  const seen = Array.isArray(timelineSeen[which]) ? timelineSeen[which] : null;
+  if (shots.length < 2) {
+    timelineSeen[which] = shots.map((shot) => ({number: shot.number, start: shot.start, dur: shot.dur}));
+    return;
+  }
+  // 镜头数变少＝删掉了一镜（整串补位）；起点变了＝改了某一镜的边界；只改时长＝后面顺延。
+  const shift = Boolean(seen) && shots.length < seen.length;
+  let edited = -1;
+  if (!shift && seen && seen.length === shots.length) {
+    edited = shots.findIndex(
+      (shot, index) => seen[index].number === shot.number && Math.abs(seen[index].start - shot.start) > 1,
+    );
+  }
+  const fixed = T.renumber(text, {shift, edited});
+  if (fixed && fixed.text !== text) {
+    applyTimelineText(which, fixed.text);
+    const otherText = which === "expanded" ? draftNow() : aiPlan?.text || "";
+    // 两份稿子的镜头数对不上（刚删了一镜）时先不同步：按镜头号硬套会把另一份的时间改乱。
+    if (otherText && otherText !== fixed.text && T.parse(otherText).length === fixed.shots.length)
+      syncOtherTimeline(which, fixed.shots);
+    if (shift) {
+      const before = shots.map((shot) => shot.number).join(",");
+      toast("镜头补位：" + before + " → " + fixed.shots.map((shot) => shot.number).join(","));
+    }
+  }
+  const rows = T.parse(prompt.value);
+  timelineSeen[which] = rows.map((shot) => ({number: shot.number, start: shot.start, dur: shot.dur}));
+  const totalSec = T.total(rows) / 1000;
+  if (totalSec > 0) syncSystemDuration(totalSec);
+}
 
 init();
 document.querySelector("#editTheme").onclick=()=>continuationDialog.classList.toggle("light");
@@ -6551,153 +6974,289 @@ document.querySelector("#editTheme").onclick=()=>continuationDialog.classList.to
 /* ================================================================
    AI 扩写 + 版本谱系
    ================================================================ */
-let aiPlan = null;        // 本次要提交的扩写稿 {text, draft, root, parent}
-let aiPrevious = "";      // 上一次扩写稿，作为可选的上下文
-let aiBusy = false;
+let aiPrevious = "";      // 上一次扩写稿：修订时的基线（保留未改动部分）
+let aiPreviousDraft = ""; // 上一次的原稿：只在修订时帮模型理解意图，不照抄
 let aiConfig = null;      // {active, providers}
+let aiProvider = "";      // 当前选中的扩写供应商（结构面板顶部的下拉）
 
-const aiDialog = $("#aiExpand");
 const aiSetupDialog = $("#aiSetup");
-const aiDraftEl = $("#aiDraft");
-const aiResultEl = $("#aiResult");
-const aiPrevEl = $("#aiPrev");
-const aiPrevRow = $("#aiPrevRow");
-const aiProviderEl = $("#aiProvider");
-const aiErrorEl = $("#aiError");
-const aiStatusEl = $("#aiStatus");
 
-function aiError(text) {
-  if (!aiErrorEl) return;
-  aiErrorEl.hidden = !text;
-  aiErrorEl.textContent = text || "";
+// 扩写稿和原稿不再各占一条横幅：清空按钮旁边一枚小按钮，
+// 显示当前是哪一份，点一下换成另一份——对比着看，比两条命令直观。
+// ================================================================ 芯片交互
+// 提示词里的芯片不只是看的：
+//   · 运镜芯片点一下换「运动 / 幅度 / 速度」，词条全部取自官方词表；
+//   · 镜头时长框改一镜，其余镜头长度不动、后面顺延，系统参数里的时长跟着吸附。
+// 时间轴的算法在 port/h3-timeline.js，这里只负责「改哪份稿子、怎么落盘」。
+
+/** 按 H3 官方写法把运镜参数拼回去：Motion Type + amplitude + speed。 */
+function composeCamera(V, hit) {
+  let out = hit.motion?.en || "";
+  if (hit.amplitudeKey) out += " with " + hit.amplitudeKey + " amplitude";
+  if (hit.speedKey) out += " at " + hit.speedKey + " speed";
+  return out;
 }
-function aiStatus(text) {
-  if (aiStatusEl) aiStatusEl.textContent = text || "";
+
+/** 把菜单选中的一项写回芯片。 */
+function applyCamera(node, value) {
+  const V = window.H3Vocabulary;
+  const hit = V?.parse(node?.dataset?.chipRaw || "");
+  if (!hit) return;
+  const cut = value.indexOf(":");
+  const kind = value.slice(0, cut);
+  const word = value.slice(cut + 1);
+  const next = { ...hit };
+  if (kind === "m") {
+    const motion = V.findMotion(word);
+    if (!motion) return;
+    next.motion = motion;
+  } else if (kind === "a") next.amplitudeKey = word;
+  else if (kind === "s") next.speedKey = word;
+  const out = composeCamera(V, next);
+  window.PromptChips.replaceChip(node, out);
+  toast("运镜改为「" + V.label(out) + "」");
 }
-function aiSections(text) {
-  return (String(text || "").match(/^(subject_definitions|summary|retention_analysis|detailed_description|integrated_multimodal_description|overall_soundscape|non_diegetic_music):/gm) || []).length;
+
+/** 幅度 / 速度的小菜单：运动类型有 20 条，这两个参数单独一层，省得滚到底。 */
+function cameraParamMenu(node, kind) {
+  const V = window.H3Vocabulary;
+  const hit = V?.parse(node?.dataset?.chipRaw || "");
+  if (!hit) return;
+  const name = kind === "a" ? "幅度" : "速度";
+  const list = kind === "a" ? V.amplitudes : V.speeds;
+  const current = kind === "a" ? hit.amplitudeKey : hit.speedKey;
+  const items = [[null, name], [kind + ":", "不写" + name]];
+  list.forEach((item) => items.push([kind + ":" + item.en, item.zh, item.en]));
+  openList(node, "camera-" + kind, items, kind + ":" + (current || ""), (value) => applyCamera(node, value));
 }
+
+function cameraMenu(node) {
+  const V = window.H3Vocabulary;
+  const hit = V?.parse(node?.dataset?.chipRaw || "");
+  if (!hit) return;
+  // 第一层：先放「幅度 / 速度」两个入口（各自还能再进来改），再列运动类型。
+  const items = [
+    ["a:menu", "幅度 · " + (hit.amplitude ? hit.amplitude.zh : "不写"), "改幅度"],
+    ["s:menu", "速度 · " + (hit.speed ? hit.speed.zh : "不写"), "改速度"],
+    [null, "运动"],
+  ];
+  V.motions.forEach((m) => items.push(["m:" + m.en, m.zh, m.en + " · " + m.desc]));
+  openList(node, "camera", items, "m:" + hit.motion.en, (value) => {
+    if (value === "a:menu") return cameraParamMenu(node, "a");
+    if (value === "s:menu") return cameraParamMenu(node, "s");
+    applyCamera(node, value);
+  });
+}
+
+/** 这块编辑器在改哪份稿子：面板右栏跟 source、面板左栏永远是原稿、别处按「扩写 / 原稿」视图。 */
+function currentScript(host) {
+  if (host?.closest?.(".structPanel")) {
+    const inCards = host.closest('[data-struct="sections"]');
+    return inCards && structurePanel?.currentSource?.() === "expanded" ? "expanded" : "draft";
+  }
+  return aiPlan?.text && aiView !== "draft" ? "expanded" : "draft";
+}
+
+function draftNow() {
+  return aiPlan?.text && aiView !== "draft" ? aiPlan.draft || "" : prompt.value;
+}
+
+/** 时间轴改完把正文写回去：只换那一份的文字，不切视图、不动另一份的内容。 */
+function applyTimelineText(which, text) {
+  const value = String(text || "");
+  if (which === "expanded") {
+    if (aiPlan) {
+      aiPlan.text = value;
+      if (!aiPlan.draft) aiPlan.draft = aiView === "draft" ? prompt.value : "";
+      if (aiView !== "draft") {
+        prompt.value = value;
+        resizePrompt();
+      }
+      aiChip();
+    } else {
+      // 没有扩写稿时只有一份正文，写回去就好。
+      prompt.value = value;
+      resizePrompt();
+    }
+  } else if (aiPlan?.text) {
+    aiPlan.draft = value;
+    // 提示词框正显示原稿时，改的就是框里这段文字，别只改 aiPlan 里那份副本。
+    if (aiView === "draft") {
+      prompt.value = value;
+      resizePrompt();
+    }
+    aiChip();
+  } else {    prompt.value = value;
+    resizePrompt();
+  }
+  structurePanel?.replaceSource?.(value, which);
+  draft();
+}
+
+/** 另一份稿子按镜头号对齐同一组时长：同一镜长度一样，后面的照样顺延。 */
+function syncOtherTimeline(which, shots) {
+  const T = window.H3Timeline;
+  if (!T) return;
+  const other = which === "expanded" ? "draft" : "expanded";
+  const text = other === "expanded" ? aiPlan?.text || "" : draftNow();
+  const own = which === "expanded" ? aiPlan?.text || "" : draftNow();
+  // 只有一份稿子时「另一份」就是它自己，别把自己按别的镜头号重排一遍。
+  if (!text || text === own) return;
+  const rows = T.parse(text);
+  if (!rows.length) return;
+  const lengths = new Map(shots.map((shot) => [shot.number, shot.dur]));
+  // 起点以正在改的这一份为准：两份稿子必须落在同一条时间轴上，总长才对得上。
+  let cursor = shots.length ? shots[0].start : 0;
+  const aligned = rows.map((row) => {
+    const dur = lengths.has(row.number) ? lengths.get(row.number) : row.end - row.start;
+    const start = cursor;
+    cursor = start + dur;
+    return { ...row, start, end: cursor, dur };
+  });
+  const next = T.rewrite(text, aligned);
+  if (next !== text) applyTimelineText(other, next);
+}
+
+/** 镜头总长 → 参数里的「时长」：取不小于总长的最近档位（17k+5 帧），免得后面的镜头被截掉。 */
+function syncSystemDuration(seconds) {
+  if (!(seconds > 0)) return;
+  const need = Math.ceil(seconds * 24 + 1 - 1e-6);
+  const frames = stops.find((value) => value >= need) || stops.at(-1);
+  if (frames === cfg.frames) return;
+  cfg.frames = frames;
+  const slider = $("#durationSlider");
+  if (slider) durationIndex(stops.indexOf(frames));
+  else controls();
+  structurePanel?.refreshParams?.();
+}
+
+function applyShotDuration(input, host) {
+  const T = window.H3Timeline;
+  if (!T) return;
+  const typed = Number(String(input.value || "").replace(/[^\d.]/g, ""));
+  if (!(typed > 0)) return;
+  const which = currentScript(host);
+  const base = which === "expanded" ? aiPlan?.text || "" : draftNow();
+  const before = T.parse(base);
+  const number = Number(input.closest("[data-chip-shot]")?.dataset.chipShot);
+  if (!before.length || !Number.isFinite(number)) return;
+  const next = T.respace(before, number, typed * 1000);
+  const text = T.rewrite(base, next);
+  if (text === base) return;
+  applyTimelineText(which, text);
+  syncOtherTimeline(which, next);
+  const totalSec = T.total(next) / 1000;
+  syncSystemDuration(totalSec);
+  const limit = (stops.at(-1) - 1) / 24;
+  toast(
+    "镜头 " + number + " 改成 " + T.secondsText(typed * 1000) + " 秒 · 总长 " +
+      T.secondsText(T.total(next)) + " 秒" +
+      (totalSec > limit + 0.01 ? "（超过模型最长 " + limit.toFixed(1) + " 秒）" : ""),
+  );
+}
+
+if (window.PromptChips) {
+  // 点芯片先看它是什么：保留方式换词，运镜换运动/幅度/速度。
+  PromptChips.setChipMenu((node) =>
+    node?.dataset?.chipKind === "retention" ? retentionMenu(node) : cameraMenu(node),
+  );
+  PromptChips.setDurationHandler(applyShotDuration);
+}
+
 function aiChip() {
-  const host = $("#aiChip");
+  const host = $("#aiSwitch");
   if (!host) return;
   const on = !!aiPlan?.text;
   host.hidden = !on;
   if (!on) return;
-  const n = aiSections(aiPlan.text);
-  host.innerHTML =
-    `<span class="aiChipTag">${icon("sparkles")}已采用扩写稿</span>` +
-    `<small>${n} 个字段 · ${aiPlan.text.length} 字符</small><span class="grow"></span>` +
-    btn("aiOpen", "查看") + btn("aiDrop", "还原原稿");
+  const expanded = aiView !== "draft";
+  host.querySelector('[data-ai="label"]').textContent = expanded ? "扩写" : "原稿";
+  host.classList.toggle("draft", !expanded);
+  host.setAttribute("aria-pressed", String(expanded));
+  host.title = expanded ? "当前显示扩写稿 · 点一下切回原稿" : "当前显示原稿 · 点一下看扩写稿";
 }
 
-async function loadAiConfig() {
-  if (aiConfig) return aiConfig;
-  aiConfig = await api("prompt/settings");
-  aiProviderEl.innerHTML = aiConfig.providers
-    .map((p) => `<option value="${esc(p.slug)}"${p.has_key ? "" : " data-nokey=1"}>${esc(p.name)}${p.has_key ? "" : "（未配置）"}</option>`)
-    .join("");
-  aiProviderEl.value = aiConfig.active;
-  return aiConfig;
+// 在扩写稿 / 原稿之间切：正文换成另一份，光标落到末尾，接着就能改。
+function showAiView(view) {
+  if (!aiPlan?.text) return;
+  aiView = view === "draft" ? "draft" : "expanded";
+  const text = aiView === "draft" ? aiPlan.draft || "" : aiPlan.text;
+  prompt.value = text;
+  resizePrompt();
+  aiChip();
+  controls();
+  snapshotTimeline();
+  prompt.focus({ preventScroll: true });
+  const range = document.createRange();
+  range.selectNodeContents(prompt);
+  range.collapse(false);
+  const selection = getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
 }
-async function pickProviderOptions(force) {
-  const cfg = force ? await api("prompt/settings") : await loadAiConfig();
-  const keep = aiProviderEl.value;
-  aiProviderEl.innerHTML = cfg.providers
-    .map((p) => `<option value="${esc(p.slug)}">${esc(p.name)}${p.has_key ? "" : "（未配置）"}</option>`)
-    .join("");
-  aiProviderEl.value = cfg.providers.some((p) => p.slug === keep) ? keep : cfg.active;
+
+async function loadAiConfig(force) {
+  if (aiConfig && !force) return aiConfig;
+  const cfg = await api("prompt/settings");
+  aiConfig = cfg;
+  if (!aiProvider || !(cfg.providers || []).some((p) => p.slug === aiProvider)) {
+    aiProvider = cfg.active;
+  }
   return cfg;
 }
 
-async function openAiExpand() {
-  aiError("");
-  aiStatus("");
-  const draft = aiPlan?.draft || prompt.value.trim();
-  const root = aiPlan?.root || "";
-  const parent = aiPlan?.parent || "";
-  aiPrevious = aiPlan?.text || aiPrevious || "";
-  aiDraftEl.value = draft;
-  aiResultEl.value = aiPlan?.text || "";
-  aiPrevRow.hidden = !aiPrevious;
-  aiPrevEl.checked = !!aiPrevious;
-  aiDialog.dataset.root = root;
-  aiDialog.dataset.parent = parent;
-  aiDialog.dataset.mode = params().mode;
-  try {
-    const cfg = await pickProviderOptions(false);
-    const active = cfg.providers.find((p) => p.slug === aiProviderEl.value);
-    if (active && !active.has_key) aiStatus("还没有配置密钥，点右上角齿轮填一下");
-  } catch (e) {
-    aiStatus(e.message);
-  }
-  if (!aiDialog.open) aiDialog.showModal();
-  aiDraftEl.focus();
-  aiChip();
-}
-
-async function runAiExpand() {
-  if (aiBusy) return;
-  const draft = aiDraftEl.value.trim();
-  aiError("");
-  if (!draft) return aiError("先写下你的想法");
+/** 结构面板顶部的「扩写」按钮走这里：只负责请求，结果由面板落成六段卡片。 */
+async function requestExpand({ draft, provider, previous, previousDraft, includePrevious }) {
   const p = params();
   const useRefs = frameMode ? [] : [...refs];
-  aiBusy = true;
-  $("#aiRun").disabled = true;
-  aiStatus("正在扩写…");
-  try {
-    const data = await api("prompt/expand", {
-      draft,
-      mode: p.mode,
-      seconds: (p.frames || 73) / 24,
-      size: p.size,
-      refs: useRefs,
-      previous: aiPrevious || null,
-      include_previous: !!(aiPrevEl.checked && aiPrevious),
-      provider: aiProviderEl.value || undefined,
-    });
-    aiResultEl.value = data.text;
-    aiStatus(
-      `${data.model} · ${data.seconds} 秒` +
-        (data.complete ? "" : " · 字段不完整，建议再扩一次"),
-    );
-  } catch (e) {
-    aiError(e.message);
-    aiStatus("");
-  } finally {
-    aiBusy = false;
-    $("#aiRun").disabled = false;
+  const data = await api("prompt/expand", {
+    draft,
+    mode: p.mode,
+    seconds: (p.frames || 73) / 24,
+    size: p.size,
+    refs: useRefs,
+    previous: previous || null,
+    previous_draft: previousDraft || null,
+    include_previous: !!includePrevious,
+    provider: provider || undefined,
+  });
+  if (!data?.text || /^```/.test(String(data.text).trim())) {
+    throw Error("扩写稿格式不对（带代码块或为空），再扩一次");
   }
+  return data;
 }
 
-function adoptAi(run) {
-  aiError("");
-  const text = aiResultEl.value.trim();
-  if (!text) return aiError("还没有扩写稿，先点「扩写」");
-  if (/^```/.test(text)) return aiError("扩写稿还带着代码块标记，请重新扩写");
+// 扩写一完成就把内容交回提示词框（不用再点「采用」），
+// 原稿留在 aiPlan.draft 里，点「扩写 / 原稿」那颗按钮随时切回去对比。
+function adoptExpanded(text, { run, brief, quiet } = {}) {
+  const value = String(text || "").trim();
+  if (!value) return;
+  const draft = String(brief ?? "").trim() ||
+    (aiView === "draft" ? prompt.value.trim() : aiPlan?.draft || "");
   aiPlan = {
-    text,
-    draft: aiDraftEl.value.trim(),
-    root: aiDialog.dataset.root || "",
-    parent: aiDialog.dataset.parent || "",
+    text: value,
+    draft,
+    root: aiPlan?.root || "",
+    parent: aiPlan?.parent || "",
   };
-  aiPrevious = text;
-  aiDialog.close();
+  aiPrevious = value;
+  aiView = "expanded";
+  prompt.value = value;
+  resizePrompt();
   aiChip();
-  structurePanel.refresh();
+  controls();
   if (run) return submit();
-  toast("已采用扩写稿 · 生成时直接交给引擎，结构面板可对照分段");
+  if (!quiet) toast("扩写稿已放进提示词框 · 点「扩写 / 原稿」可以来回对比");
 }
 
 async function openAiSetup() {
   if ($("#drawer").open) closeDrawer();
-  const cfg = await pickProviderOptions(true);
-  aiConfig = cfg;
+  const cfg = await loadAiConfig(true);
   const pick = $("#aiPick");
   pick.innerHTML = cfg.providers
     .map((p) => `<option value="${esc(p.slug)}">${esc(p.name)}${p.has_key ? " ✓" : ""}</option>`)
     .join("");
-  pick.value = aiProviderEl.value || cfg.active;
+  pick.value = aiProvider || cfg.active;
   fillAiSetup();
   $("#aiSetupNote").textContent = cfg.env_only
     ? "当前通过环境变量读取，界面里的值不会覆盖它。"
@@ -6729,10 +7288,11 @@ async function saveAiSetup() {
     api_key: $("#aiKey").value.trim(),
     proxy: $("#aiProxy").value.trim(),
   };
+  aiProvider = body.slug;
   aiConfig = await api("prompt/settings", body);
   aiSetupDialog.close();
-  aiProviderEl.innerHTML = "";
-  await pickProviderOptions(true);
+  await loadAiConfig(true);
+  structurePanel.refreshProviders();
   toast("扩写接口已保存");
 }
 
@@ -6793,14 +7353,4 @@ async function renderVersions(t) {
 }
 
 $("#aiPick")?.addEventListener("change", fillAiSetup);
-aiDraftEl?.addEventListener("keydown", (e) => {
-  if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
-    e.preventDefault();
-    runAiExpand();
-  }
-});
-$("#aiProvider")?.addEventListener("change", () => {
-  const item = (aiConfig?.providers || []).find((p) => p.slug === aiProviderEl.value);
-  if (item && !item.has_key) aiStatus("这个供应商还没填密钥，点齿轮配置");
-});
 aiChip();
