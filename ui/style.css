@@ -3513,21 +3513,6 @@ dialog::backdrop {
 #popup.paramsPanel .bar .link:hover {
   color: var(--accent);
 }
-#popup.paramsPanel #advanced {
-  margin-top: 16px;
-  padding: 14px 0 2px;
-  border-top: 1px solid var(--line);
-}
-#popup.paramsPanel #advanced > summary {
-  margin-bottom: 2px;
-  font-size: var(--fs-cap);
-  font-weight: 600;
-  letter-spacing: 0.09em;
-  color: var(--muted);
-}
-#popup.paramsPanel #advanced > summary::marker {
-  color: var(--muted);
-}
 #popup.paramsPanel .pRow {
   padding: 6px 0;
 }
@@ -3836,18 +3821,19 @@ dialog::backdrop {
 }
 
 /* ---- 随机种子：固定/随机 + 种子框，三项一排 ---- */
+/* 左段（固定/随机）与右段（种子框）各占一半，严格等宽 */
 .seedSeg {
-  flex: none;
+  flex: 0 0 calc(50% - 4px);
 }
 .seedSeg > button {
-  flex: 0 0 auto;
-  padding: 0 8px;
+  flex: 1 1 0;
+  padding: 0 6px;
   font-size: 12.5px;
 }
 .seedField {
   position: relative;
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 0 calc(50% - 4px);
   min-width: 0;
 }
 /* 骰子压在输入框里，不占横向空间；高度与左侧分段容器对齐 */
@@ -3885,8 +3871,10 @@ dialog::backdrop {
   background: #ffffff14;
   color: var(--text);
 }
-.seedDice:active {
+/* 全局 button:active 会改成 scale()，那会顶掉这里的垂直居中，导致按钮往下跳一格 */
+#popup .seedDice:active {
   background: #ffffff22;
+  transform: translateY(-50%);
 }
 .seedDice:focus-visible {
   outline: 2px solid var(--accent);

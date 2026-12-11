@@ -950,18 +950,15 @@ function seedSection() {
       `</div>`,
   );
 }
-function advanced() {
-  return (
-    `<details id="advanced"><summary>高级</summary>` +
-    seedSection() +
-    pRow("批量数量", `<input id="batch" type="number" min="1" max="20" value="${cfg.batch}">`) +
-    `<div class="pFoot">${btn("clear", "清空提示词", "", "link")}</div></details>`
+function batchRow() {
+  return pRow(
+    "批量数量",
+    `<input id="batch" type="number" min="1" max="20" value="${cfg.batch}">`,
   );
 }
 function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
   if (name) $("#toast").hidden = true;
   const box = $("#popup"),
-    was = keep && $("#advanced")?.open,
     top = keep ? box.scrollTop : 0;
   const previous = pop;
   popupAnchor?.setAttribute("aria-expanded", "false");
@@ -1008,10 +1005,9 @@ function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
     box.innerHTML =
       `<div class="bar" style="padding:0 0 4px"><h2>生成参数</h2><span class="grow"></span>${btn("reset", "恢复默认", "", "link")}${ib("dismiss", "x", "收起")}</div>` +
       `<div class="pSection">${pCap("画面")}${sizePanel()}${timePanel()}</div>` +
-      `<div class="pSection">${pCap("输出")}${audioPanel()}</div>` +
-      `<div class="pSection">${pCap("性能")}${qualityPanel()}</div>` +
-      advanced();
-  if (was && $("#advanced")) $("#advanced").open = true;
+      `<div class="pSection">${pCap("输出")}${audioPanel()}${batchRow()}</div>` +
+      `<div class="pSection">${pCap("性能")}${qualityPanel()}${seedSection()}</div>` +
+      `<div class="pFoot">${btn("clear", "清空提示词", "", "link")}</div>`;
   box.classList.toggle("aboveControl", Boolean(popupAnchor));
   syncQualityChoices();
   syncAudioChoices();
@@ -1058,8 +1054,6 @@ function setChoice(k, v) {
     save("config", cfg);
     controls();
     popup("settings", true);
-    const adv = $("#advanced");
-    if (adv) adv.open = true;
     return;
   }
   if (k === "aspect" || k === "tier") {
@@ -2963,8 +2957,6 @@ async function action(a, el) {
       if (wasRandom) {
         controls();
         popup("settings", true);
-        const adv = $("#advanced");
-        if (adv) adv.open = true;
       } else {
         const input = $("#seed");
         if (input) input.value = v;
