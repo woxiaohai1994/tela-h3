@@ -3314,17 +3314,37 @@ dialog::backdrop {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-/* 多行分段（比例）：三列按文字宽度自适应，剩余空间平分到列间，
-   两行都对得齐，不会出现最后一行单个按钮被拉满的畸形。 */
+/* 比例：一行六个，图标在上、文字在下。
+   六个等宽按钮平分整行，既不换行也不留锯齿状余量。 */
 .seg.wrap {
-  display: grid;
-  grid-template-columns: repeat(3, auto);
-  justify-content: space-between;
-  gap: 4px;
+  display: flex;
+  gap: 2px;
 }
 .seg.wrap > button {
-  flex: none;
-  padding: 0 10px;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 1px;
+  height: 44px;
+  padding: 0 1px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  line-height: 1.2;
+}
+.seg.wrap > button .shape {
+  height: 15px;
+}
+/* 极窄屏（<350px）一行放不下时，标签与按钮组改为上下排列 */
+@media (max-width: 350px) {
+  .pRow:has(.seg.wrap) {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 6px;
+    padding: 9px 0 7px;
+  }
+  .pRow:has(.seg.wrap) > .pVal {
+    align-items: stretch;
+  }
 }
 .seg .shape {
   display: grid;
