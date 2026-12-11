@@ -3463,8 +3463,17 @@ dialog::backdrop {
 #popup .pVal #seed {
   width: 128px;
 }
-#popup .pVal #batch {
-  width: 76px;
+/* 生成数量：与时长同一套步进器，数值列更窄 */
+.batchStepper output {
+  min-width: 22px;
+}
+.batchStepper button:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+.batchStepper button:disabled:hover {
+  background: transparent;
+  color: var(--muted);
 }
 .pBtn {
   display: inline-flex;
@@ -3496,8 +3505,16 @@ dialog::backdrop {
 /* ---- 生成参数弹窗 ---- */
 #popup.paramsPanel {
   width: min(600px, 100%);
-  padding: 18px 20px 14px;
+  padding: 14px 18px 12px;
   border-radius: 16px;
+  /* 面板不用铺满整屏：留出作品缩略图，够用就行 */
+  max-height: min(640px, calc(100dvh - var(--dock) - 96px));
+}
+/* 标题栏不再单独铺底色：原来粘住的 bar 用了比面板更亮的 --panel，看起来像块色斑 */
+#popup.paramsPanel .bar {
+  position: static;
+  background: none;
+  padding: 0 0 10px !important;
 }
 #popup.paramsPanel .bar h2 {
   margin: 0;

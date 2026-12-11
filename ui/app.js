@@ -854,8 +854,9 @@ function secondsLabel(n) {
   return Number(((n - 1) / 24).toFixed(1)) + " 秒";
 }
 function timePanel() {
-  const idx = Math.max(0, stops.indexOf(cfg.frames)),
-    text = secondsLabel(cfg.frames),
+  const idx = nearestStop(cfg.frames);
+  cfg.frames = stops[idx]; // 数字与滑杆用同一个值，不再各说各话
+  const text = secondsLabel(cfg.frames),
     tick = [stops[0], stops[12], stops[23], stops.at(-1)];
   return (
     `<div class="pRow"><span class="pKey">时长</span><div class="pVal">` +
@@ -864,6 +865,16 @@ function timePanel() {
     `<button type="button" data-duration-step="1" title="延长" aria-label="延长">＋</button></div></div></div>` +
     `<div class="pRangeWrap"><input class="pRange" type="range" id="durationSlider" min="0" max="${stops.length - 1}" step="1" value="${idx}" aria-label="视频时长" aria-valuetext="${text}">` +
     `<div class="pTicks">${tick.map((n) => `<button type="button" data-seconds="${n}">${secondsLabel(n)}</button>`).join("")}</div></div>`
+  );
+}
+// 旧配置可能存着不在网格上的帧数（例如 5 秒的 120 帧），吸附到最近档位，
+// 否则 indexOf 返回 -1，滑杆停在最左而数字显示别的秒数。
+function nearestStop(frames) {
+  const found = stops.indexOf(frames);
+  if (found >= 0) return found;
+  return stops.reduce(
+    (best, value, i) => (Math.abs(value - frames) < Math.abs(stops[best] - frames) ? i : best),
+    0,
   );
 }
 function durationIndex(i) {
@@ -922,7 +933,8 @@ function qualityPanel(state = modelControls()) {
         ["high", "更高精度"],
       ])
     : "";
-  return model + sampler + precision;
+  // 主模型是只读信息，放在这一段的最后，先给能调的参数。
+  return sampler + precision + model;
 }
 
 function syncQualityChoices(root = $("#popup"), {family, speed, fidelity} = modelControls()) {
@@ -950,11 +962,32 @@ function seedSection() {
       `</div>`,
   );
 }
+// 一次最多排 4 条，按提交顺序依次生成。
+const BATCH_MAX = 4;
 function batchRow() {
+  const n = cfg.batch;
   return pRow(
-    "批量数量",
-    `<input id="batch" type="number" min="1" max="20" value="${cfg.batch}">`,
+    "生成数量",
+    `<div class="durStepper batchStepper">` +
+      `<button type="button" data-batch-step="-1" title="减少" aria-label="减少"${n <= 1 ? " disabled" : ""}>−</button>` +
+      `<output id="batch">${n}</output>` +
+      `<button type="button" data-batch-step="1" title="增加" aria-label="增加"${n >= BATCH_MAX ? " disabled" : ""}>＋</button>` +
+      `</div>`,
   );
+}
+function batchStep(delta) {
+  const next = Math.max(1, Math.min(BATCH_MAX, cfg.batch + delta));
+  if (next === cfg.batch) return;
+  cfg.batch = next;
+  const out = $("#batch");
+  if (out) out.textContent = String(next);
+  const dec = $('[data-batch-step="-1"]'),
+    inc = $('[data-batch-step="1"]');
+  if (dec) dec.disabled = next <= 1;
+  if (inc) inc.disabled = next >= BATCH_MAX;
+  paintGenerate();
+  timing();
+  save("config", cfg);
 }
 function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
   if (name) $("#toast").hidden = true;
@@ -1006,7 +1039,7 @@ function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
       `<div class="bar" style="padding:0 0 4px"><h2>生成参数</h2><span class="grow"></span>${btn("reset", "恢复默认", "", "link")}${ib("dismiss", "x", "收起")}</div>` +
       `<div class="pSection">${pCap("画面")}${sizePanel()}${timePanel()}</div>` +
       `<div class="pSection">${pCap("输出")}${audioPanel()}${batchRow()}</div>` +
-      `<div class="pSection">${pCap("性能")}${qualityPanel()}${seedSection()}</div>` +
+      `<div class="pSection">${qualityPanel()}${seedSection()}</div>` +
       `<div class="pFoot">${btn("clear", "清空提示词", "", "link")}</div>`;
   box.classList.toggle("aboveControl", Boolean(popupAnchor));
   syncQualityChoices();
@@ -1438,8 +1471,8 @@ async function submit() {
   if (frameMode && !first && !last) throw Error("请至少选择一张首帧或尾帧");
   if (!Number.isInteger(p.seed) || p.seed < -1 || p.seed > 2147483647)
     throw Error("种子请输入 0 至 2147483647 的整数，或留空");
-  if (!Number.isInteger(cfg.batch) || cfg.batch < 1 || cfg.batch > 20)
-    throw Error("批量数量为 1 至 20");
+  if (!Number.isInteger(cfg.batch) || cfg.batch < 1 || cfg.batch > BATCH_MAX)
+    throw Error("生成数量为 1 至 " + BATCH_MAX);
   Object.assign(p, planPayload(schedule, when, idleMinutes, releaseVram));
   if (presets.installed.legacy) delete p.family;
   const total = cfg.batch;
@@ -3142,7 +3175,9 @@ document.addEventListener("click", async (e) => {
   if (!e.target.closest("#popup,.controls,#ask") && pop) popup();
   if (!el) return;
   const d = el.dataset;
+  if (d.tag !== undefined) return filterByTag(d.tagScope, d.tag);
   if (d.list) return showList(el);
+  if (d.batchStep) return batchStep(Number(d.batchStep));
   if (d.durationStep)
     return durationIndex(+$("#durationSlider").value + Number(d.durationStep));
   if (d.seconds) return durationIndex(stops.indexOf(+d.seconds));
@@ -3201,11 +3236,6 @@ document.addEventListener("input", (e) => {
   if (e.target.id === "seed") {
     cfg.seed = e.target.value;
     save("config", cfg);
-  }
-  if (e.target.id === "batch") {
-    cfg.batch = +e.target.value;
-    paintGenerate();
-    timing();
   }
 });
 window.addEventListener("resize", resizePrompt);
