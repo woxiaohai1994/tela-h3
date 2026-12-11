@@ -3816,3 +3816,13 @@ dialog::backdrop {
   border-color: var(--ctl-line);
   color: var(--text);
 }
+
+/* ---- 随机种子：模式分段 + 数值行 ---- */
+.seedSeg > button {
+  padding: 0 6px;
+  font-size: 12.5px;
+}
+#popup .pVal #seed:disabled {
+  color: #8b8b97;
+  cursor: default;
+}

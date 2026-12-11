@@ -93,6 +93,7 @@ const defaults = {
   speed: { t2v: "turbo4", ref2va: "pika_ref2va", fl2va: "turbo4" },
   samplingVersion: 1,
   seed: "",
+  seedMode: "random",
   batch: 1,
 };
 const storedConfig = storage("config", {});
@@ -102,6 +103,8 @@ let cfg = { ...structuredClone(defaults), ...storedConfig, batch: 1 },
 if (!storedConfig.samplingVersion && cfg.speed.fl2va === "turbo8") {
   cfg.speed.fl2va = defaults.speed.fl2va;
 }
+// 老配置里填过种子的，视为「固定」，保持原来的可复现行为。
+if (!storedConfig.seedMode && storedConfig.seed) cfg.seedMode = "fixed";
 let presets,
   assets = [],
   historyRows = [],
@@ -168,13 +171,24 @@ const ids = (p) =>
   p.mode === "fl2va"
     ? [p.first_frame, p.last_frame].filter(Boolean)
     : p.refs || [];
+// 种子三态：随机（每次都换）/ 固定（始终用这个值）/ 随机一次（换一次后不再变）。
+const newSeed = () => Math.floor(Math.random() * 2147483647);
+function seedModeValue() {
+  return ["random", "fixed", "once"].includes(cfg.seedMode) ? cfg.seedMode : "random";
+}
+function seedFor() {
+  if (seedModeValue() === "random") return -1;
+  if (cfg.seed === "" || cfg.seed === null) return -1;
+  const n = Number(cfg.seed);
+  return Number.isInteger(n) && n >= 0 && n <= 2147483647 ? n : -1;
+}
 function params() {
   return {
     mode: mode(),
     prompt: prompt.value.trim(),
     size: cfg.size,
     frames: cfg.frames,
-    seed: cfg.seed === "" ? -1 : Number(cfg.seed),
+    seed: seedFor(),
     audio: cfg.audio,
     family:activeFamily(),fidelity:activeFamily()==="nvfp4"?cfg.fidelity:"fast",
     lora: cfg.speed[mode()],
@@ -887,15 +901,28 @@ function syncQualityChoices(root = $("#popup"), {family, speed, fidelity} = mode
     button.disabled = set === "precision" && family !== "nvfp4";
   }
 }
+function seedSection() {
+  const m = seedModeValue(), auto = m === "random";
+  return (
+    pRow(
+      "随机种子",
+      seg([
+        ["seedMode", "random", "随机", m === "random"],
+        ["seedMode", "fixed", "固定", m === "fixed"],
+        ["seedMode", "once", "随机一次", m === "once"],
+      ], "seedSeg"),
+    ) +
+    `<div class="pRow"><span class="pKey">种子</span><div class="pVal">` +
+    `<input id="seed" type="number" min="0" max="2147483647"${auto ? " disabled" : ""}` +
+    ` placeholder="${auto ? "每次生成自动更换" : "0 – 2147483647"}" value="${esc(auto ? "" : cfg.seed)}">` +
+    (auto ? "" : `<button data-do="random" class="pBtn" title="换一个种子">换一个</button>`) +
+    `</div></div>`
+  );
+}
 function advanced() {
   return (
     `<details id="advanced"><summary>高级</summary>` +
-    pRow(
-      "随机种子",
-      `<input id="seed" type="number" min="0" max="2147483647" placeholder="留空则每次随机" value="${esc(cfg.seed)}">` +
-        `<button data-do="random" class="pBtn" title="换一个随机种子">随机</button>` +
-        `<button data-do="seedClear" class="pBtn quiet" title="清空，每次生成都随机">清空</button>`,
-    ) +
+    seedSection() +
     pRow("批量数量", `<input id="batch" type="number" min="1" max="20" value="${cfg.batch}">`) +
     `<div class="pFoot">${btn("clear", "清空提示词", "", "link")}</div></details>`
   );
@@ -993,6 +1020,17 @@ function setSize(w, h) {
   cfg.exact = i < 0 ? [w, h] : null;
 }
 function setChoice(k, v) {
+  if (k === "seedMode") {
+    cfg.seedMode = ["random", "fixed", "once"].includes(v) ? v : "random";
+    // 切到需要「当前种子」的模式时，没有值就先摇一个，免得第一发生成还是随机。
+    if (cfg.seedMode !== "random" && cfg.seed === "") cfg.seed = String(newSeed());
+    save("config", cfg);
+    controls();
+    popup("settings", true);
+    const adv = $("#advanced");
+    if (adv) adv.open = true;
+    return;
+  }
   if (k === "aspect" || k === "tier") {
     cfg.exact = null;
     if (k === "aspect") cfg.aspect = v;
@@ -1323,6 +1361,8 @@ function reuse(t) {
   cfg.fidelity = p.fidelity;
   cfg.speed[p.mode] = p.lora || "none";
   cfg.seed = p.seed < 0 ? "" : p.seed;
+  // 复用参数时锁住种子，否则「复用」出来还是随机结果，复现不了。
+  cfg.seedMode = p.seed < 0 ? "random" : "fixed";
   cfg.batch = 1;
   schedule = "now";
   const kept = p.prompt_expanded || "";
@@ -1344,6 +1384,13 @@ async function submit() {
   if (sizePending) throw Error("正在读取参考画幅");
   if (uploading) throw Error("素材正在上传，请稍候");
   if (busy) return;
+  // 随机一次：第一次生成时定格种子，之后一直用它，直到手动换一个。
+  if (seedModeValue() === "once" && cfg.seed === "") {
+    cfg.seed = String(newSeed());
+    save("config", cfg);
+  }
+  if (seedModeValue() === "fixed" && seedFor() < 0)
+    throw Error("固定种子模式请填写 0 至 2147483647 的整数");
   const p = params();
   p.studio_prompt = true;
   if (aiPlan?.text) {
@@ -2346,7 +2393,7 @@ function show(t) {
     ...(p.lora?.startsWith("pika_") && opts.sampler
       ? [["采样器", esc(String(opts.sampler).toUpperCase())]]
       : []),
-    ["随机种子", p.seed < 0 ? "未记录" : esc(p.seed) + " " + btn("copySeed", icon("copy"), "复制种子")],
+    ["随机种子", p.seed < 0 ? "每次随机" : esc(p.seed) + " " + btn("copySeed", icon("copy"), "复制种子")],
     ["生成耗时", esc(sec(t.elapsed)) +
       (t.forecast ? ` <small>预估 ${esc(sec(t.forecast.mid))}</small>` : "")],
     ["提交时间", esc(date(t.created))],
@@ -2881,19 +2928,14 @@ async function action(a, el) {
       break;
 
     case "random": {
-      // 填入一个可见的随机值：清空式“随机”在留空时毫无反馈，容易被当成坏按钮
-      const v = Math.floor(Math.random() * 429496729);
-      cfg.seed = String(v);
-      $("#seed").value = cfg.seed;
-      toast("已换随机种子 " + cfg.seed);
+      // 换一个种子：固定/随机一次模式下手动摇一个新值
+      cfg.seed = String(newSeed());
+      const input = $("#seed");
+      if (input) input.value = cfg.seed;
+      save("config", cfg);
+      toast("已换种子 " + cfg.seed);
       break;
     }
-    case "seedClear":
-      cfg.seed = "";
-      $("#seed").value = "";
-      $("#seed").focus();
-      toast("种子已清空，生成时随机");
-      break;
     case "clear":
       prompt.value = "";
       popup();
