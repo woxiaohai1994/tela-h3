@@ -86,12 +86,13 @@ const defaults = {
   tier: 1,
   layoutVersion: 2,
   size: [1280, 704],
-  frames: 73,
-  audio: "generate",
+  frames: 124,
+  audio: "none",
   family:{},
   fidelity: "fast",
   speed: { t2v: "turbo4", ref2va: "pika_ref2va", fl2va: "turbo4" },
   samplingVersion: 1,
+  audioVersion: 1,
   seed: "",
   seedMode: "random",
   batch: 1,
@@ -105,6 +106,10 @@ if (!storedConfig.samplingVersion && cfg.speed.fl2va === "turbo8") {
 }
 // 老配置里填过种子的，视为「固定」，保持原来的可复现行为。
 if (!storedConfig.seedMode && storedConfig.seed) cfg.seedMode = "fixed";
+// 声音默认改为静音：老配置里的 generate 视为默认值，重置一次，之后手动选择才保留。
+if (!storedConfig.audioVersion) cfg.audio = "none";
+// 默认时长改为 5 秒：老配置里还是旧的 3 秒默认值时同步，用户自选过的时长不动。
+if (cfg.frames === 73) cfg.frames = defaults.frames;
 let presets,
   assets = [],
   historyRows = [],
@@ -577,13 +582,15 @@ function activeFamily(key = modelKey(), config = cfg, inventory = presets?.insta
 }
 function sampling(taskMode = mode(), inventory = presets?.installed) {
   const installed = inventory?.adapters || [];
-  if (taskMode === "ref2va") {
-    const pika = installed.includes("pika_ref2va") ? ["pika_ref2va"] : [];
-    return [...(inventory?.edit_turbo || []), ...pika, "none"];
-  }
-  const keys = ["turbo4", "turbo8"];
-  if (taskMode !== "fl2va" || presets?.pika_lcm) keys.push("pika_fl2va");
-  return [...keys.filter(k => installed.includes(k)), "none"];
+  // 固定顺序 4 步 → 6 步 → 8 步；基础模型不作为常规选项露出。
+  const order = ["turbo4", "pika_fl2va", "pika_ref2va", "turbo8"];
+  const wanted = taskMode === "ref2va"
+    ? [...(inventory?.edit_turbo || []), ...(installed.includes("pika_ref2va") ? ["pika_ref2va"] : [])]
+    : (taskMode !== "fl2va" || presets?.pika_lcm ? ["turbo4", "pika_fl2va", "turbo8"] : ["turbo4", "turbo8"])
+        .filter((k) => installed.includes(k));
+  const list = [...new Set(wanted)].sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  // 一个加速模型都没装时才退回基础模型，否则面板里不出现这一项。
+  return list.length ? list : ["none"];
 }
 function modelControls(taskMode = mode(), config = cfg, inventory = presets?.installed) {
   const key = taskMode === "ref2va" ? "ref2va" : "fl2va";
@@ -816,9 +823,11 @@ function sizePanel() {
   );
 }
 
+// 时长档位必须落在服务端的合法网格上（17k+5），否则提交后会被向上吸附。
 const stops = Array.from({ length: 36 }, (_, i) => 5 + 17 * i);
 function secondsLabel(n) {
-  return Number((n / 24).toFixed(1)) + " 秒";
+  // 与 tela_runner.frames_to_seconds 保持一致：时长按 (帧数 - 1) / 24 计算。
+  return Number(((n - 1) / 24).toFixed(1)) + " 秒";
 }
 function timePanel() {
   const idx = Math.max(0, stops.indexOf(cfg.frames)),
