@@ -460,6 +460,20 @@
       dom.aiStatus.classList.toggle('warn', kind === 'warn');
     }
 
+    // 素材进模型的情况：图 / 视频 / 音频分别几条，没送上去的也点名
+    function mediaLine(data) {
+      const sent = data.media_sent || {};
+      const names = { image: '图', video: '视频', audio: '音频' };
+      const bits = Object.keys(names)
+        .filter((kind) => sent[kind])
+        .map((kind) => names[kind] + ' ' + sent[kind]);
+      const out = [];
+      if (bits.length) out.push('已进模型 ' + bits.join(' · '));
+      const missed = data.media_skipped || [];
+      if (missed.length) out.push('没送上：' + missed.join('、'));
+      return out.length ? ' · ' + out.join(' · ') : '';
+    }
+
     function fillProviders() {
       // 只列已经配好密钥、当下真能用的模型；未配置的留在设置页里配。
       const list = (providers?.() || []).filter((p) => p.has_key);
@@ -517,7 +531,14 @@
         read();
         paint();
         setStatus(
-          (data.model || '') + ' · ' + data.seconds + ' 秒' + (data.complete ? '' : ' · 字段不完整，建议再扩一次'),
+          (data.mode_name ? data.mode_name + ' · ' : '') + (data.model || '') + ' · ' +
+          data.seconds + ' 秒' +
+          // 素材有没有真进模型，明说：没带上去的稿子不必浪费一次渲染去试
+          (mediaLine(data)) +
+          (data.movedMode ? ' · 已切到' + data.mode_name : '') +
+          (data.complete ? '' : ' · ' + ((data.problems || []).length
+            ? (data.problems.length + ' 处不合官方格式')
+            : '字段不完整')),
         );
       } catch (e) {
         setStatus(e.message || '扩写失败', 'warn');

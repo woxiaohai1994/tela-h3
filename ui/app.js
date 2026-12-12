@@ -194,6 +194,16 @@ const asset = (id) => assets.find((a) => a.id === id),
   assetCover = (a) => "/files/cover/asset/" + encodeURIComponent(assetFile(a));
 const cover = (t) => "/files/cover/" + encodeURIComponent(t.result.name);
 const mode = () => (frameMode ? "fl2va" : refs.length ? "ref2va" : "t2v");
+// 提示词模式（给扩写用）比引擎模式细：首尾帧里只放首帧是 I2VA、只放尾帧是 L2VA。
+// 判定规则在 ui/prompt-mode.js，那边有单测；这里只拿结果。
+const PromptMode = window.TelaPromptMode;
+const PROMPT_MODE_LABELS = (PromptMode && PromptMode.LABELS) || {};
+const promptMode = () => (PromptMode
+  ? PromptMode.modeOf({ frameMode, first, last, refs })
+  : frameMode ? "fl2va" : refs.length ? "ref2va" : "t2v");
+// 扩写按哪种模式写的、切换前素材放在哪：用于「换回另一种模式」时把素材原样搬回去。
+let aiModeSwitch = null;
+let aiPendingMode = "";
 const raw = displayPrompt;
 const title = (p) =>
   (raw(p).match(/^summary:\s*([^\n]+)/im)?.[1] || raw(p))
@@ -1091,7 +1101,9 @@ function draft() {
       last,
       frameMode,
       // 扩写稿和原稿一起存：刷新之后那颗「扩写 / 原稿」按钮还能用。
-      plan: aiPlan?.text ? { text: aiPlan.text, draft: aiPlan.draft || "" } : null,
+      plan: aiPlan?.text
+        ? { text: aiPlan.text, draft: aiPlan.draft || "", mode: aiPlan.mode || "" }
+        : null,
       view: aiView,
     }),
   );
@@ -1287,7 +1299,10 @@ function controls() {
     : referenceTiles(refs, referenceTags(refs), "remove", "sources");
   $("#mode").innerHTML = chip(
     frameMode ? "keyframes" : "reference",
-    frameMode ? "首尾帧" : "全能参考",
+    // 关键帧里只放一张时，模式名跟着变：只放首帧是图生视频、只放尾帧是尾帧到达。
+    frameMode
+      ? (first && last ? "首尾帧" : first ? "图生视频" : last ? "尾帧" : "首尾帧")
+      : "全能参考",
   );
   renderGenerationControls(
     [
@@ -2333,6 +2348,11 @@ async function submit() {
   p.studio_prompt = true;
   if (aiPlan?.text && aiView !== "draft") {
     // 看着扩写稿点生成：直接把 H3 结构交给引擎，不再走工作室编译。
+    // 但稿子是「按哪种模式写的」必须和现在要发的模式一致，否则首行/段落全对不上。
+    const nowMode = promptMode();
+    if (aiPlan.mode && aiPlan.mode !== nowMode)
+      throw Error("这份扩写稿是按「" + PROMPT_MODE_LABELS[aiPlan.mode] + "」写的，当前是「" +
+        PROMPT_MODE_LABELS[nowMode] + "」；点结构面板的「扩写」重来一次，或切回原稿");
     p.prompt = aiPlan.text;
     p.draft = aiPlan.draft || "";
     p.expanded = aiPlan.text;
@@ -3870,10 +3890,35 @@ async function action(a, el) {
     case "framesMode":
       {
         const text = prompt.value;
-        frameMode = a === "framesMode";
+        // 扩写自己换过模式：用户点回原来那种，就把素材按原样搬回原槽位。
+        const actionOf = (m) => (m === "ref2va" ? "auto" : "framesMode");
+        if (aiModeSwitch && actionOf(aiModeSwitch.from) === a) {
+          const back = aiModeSwitch.before;
+          frameMode = !!back.frameMode;
+          refs = [...back.refs];
+          first = back.first;
+          last = back.last;
+          aiModeSwitch = null;
+        } else {
+          // 手动换模式也把素材带过去：图放在「参考」还是「关键帧」，本来就该跟着走。
+          const target = a === "framesMode" ? "fl2va" : "ref2va";
+          const next = PromptMode
+            ? PromptMode.retarget(target, { refs, first, last, frameMode }, (id) => asset(id)?.kind || "")
+            : null;
+          if (next) {
+            frameMode = next.frameMode;
+            refs = [...next.refs];
+            first = next.first;
+            last = next.last;
+          } else {
+            frameMode = a === "framesMode";
+          }
+        }
         prompt.value = text;
       }
       reveal($("#inputs"), 5);
+      controls();
+      if (structureOpen()) structurePanel?.refresh?.();
       popup();
       break;
     case "expand":
@@ -4708,7 +4753,8 @@ async function init() {
     prompt.value = remap(saved.text, saved.bindings, referenceTags(refs));
     // 刷新前存下的扩写稿/原稿一起接回来，不然一刷新就只剩框里那一份了。
     if (saved.plan?.text) {
-      aiPlan = { text: saved.plan.text, draft: saved.plan.draft || "", root: "", parent: "" };
+      aiPlan = { text: saved.plan.text, draft: saved.plan.draft || "", root: "", parent: "",
+                 mode: saved.plan.mode || "" };
       aiView = saved.view === "draft" ? "draft" : "expanded";
     }
     aiChip();
@@ -7208,13 +7254,14 @@ async function loadAiConfig(force) {
 /** 结构面板顶部的「扩写」按钮走这里：只负责请求，结果由面板落成六段卡片。 */
 async function requestExpand({ draft, provider, previous, previousDraft, includePrevious }) {
   const p = params();
-  const useRefs = frameMode ? [] : [...refs];
+  const wanted = promptMode();
   const data = await api("prompt/expand", {
     draft,
-    mode: p.mode,
+    mode: wanted,
     seconds: (p.frames || 73) / 24,
     size: p.size,
-    refs: useRefs,
+    refs: frameMode ? [] : [...refs].map((id) => referencePayload(id, draft)).filter(Boolean),
+    keyframes: frameMode ? { first: first || null, last: last || null } : {},
     previous: previous || null,
     previous_draft: previousDraft || null,
     include_previous: !!includePrevious,
@@ -7223,7 +7270,51 @@ async function requestExpand({ draft, provider, previous, previousDraft, include
   if (!data?.text || /^```/.test(String(data.text).trim())) {
     throw Error("扩写稿格式不对（带代码块或为空），再扩一次");
   }
-  return data;
+  // 扩写挑了另一种模式（两张图更像前后状态之类）：现场把素材搬进对应槽位，
+  // 素材原样记在 aiModeSwitch 里，用户用上面的模式按钮换回去时按原样还原。
+  const moved = applyExpandedMode(data, wanted);
+  aiPendingMode = data.mode || "";
+  return { ...data, movedMode: moved };
+}
+
+/** 一份素材要告诉模型什么：标签由后端编号，这里只带它自己的身份与用户规则。 */
+function referencePayload(id, draftText) {
+  const a = asset(id);
+  if (!a) return null;
+  let rule = null;
+  try {
+    const rules = window.ReferenceRules?.parse?.(String(draftText || "")) || null;
+    const key = window.ReferenceRules?.ownerKey?.(a.tag);
+    rule = key && rules ? rules.get(key) || null : null;
+  } catch (e) {
+    rule = null;
+  }
+  return {
+    id,
+    role: rule?.role || "",
+    retention: rule?.mode || "",
+    shots: rule?.shots || [],
+    note: rule?.note || "",
+  };
+}
+
+/** 把素材搬到扩写选中的模式要求的槽位；返回是否有动作。 */
+function applyExpandedMode(data, was) {
+  const target = data?.mode;
+  if (!target || target === was || !PromptMode) return null;
+  const before = { refs: [...refs], first, last, frameMode };
+  const next = PromptMode.retarget(target, before, (id) => asset(id)?.kind || "");
+  if (!next) return null;
+  frameMode = next.frameMode;
+  refs = [...next.refs];
+  first = next.first;
+  last = next.last;
+  aiModeSwitch = { from: was, to: target, before, reason: data.switch_reason || "" };
+  controls();
+  if (structureOpen()) structurePanel?.refresh?.();
+  const why = data.switch_reason ? "（" + data.switch_reason + "）" : "";
+  toast("已按「" + (PROMPT_MODE_LABELS[target] || target) + "」扩写" + why + " · 点模式按钮可换回");
+  return target;
 }
 
 // 扩写一完成就把内容交回提示词框（不用再点「采用」），
@@ -7238,7 +7329,10 @@ function adoptExpanded(text, { run, brief, quiet } = {}) {
     draft,
     root: aiPlan?.root || "",
     parent: aiPlan?.parent || "",
+    // 这份稿子是按哪种提示词模式写的：提交时用来防止「按首尾帧写、用全能参考发」。
+    mode: aiPendingMode || aiPlan?.mode || "",
   };
+  aiPendingMode = "";
   aiPrevious = value;
   aiView = "expanded";
   prompt.value = value;

@@ -145,7 +145,13 @@ def describe():
 def _kill(procs, killed):
     for proc in procs:
         try:
-            proc.kill()
+            if os.name == "nt":
+                # Windows 上 proc.kill() 只杀父进程，uvicorn 的 worker 会残留并继续
+                # 用旧代码应答（会让人以为改动没生效），所以要连整棵进程树一起结束。
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                               capture_output=True, creationflags=0x08000000)
+            else:
+                proc.kill()
             killed.append(proc.pid)
         except Exception:
             pass

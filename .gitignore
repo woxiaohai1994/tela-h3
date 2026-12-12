@@ -31,6 +31,8 @@
 !/work_library.py
 !/resume_concat.py
 !/test_*.py
+!/test_*.js
+!/skills/
 !/ui/
 /ui/*
 !/ui/app.js
@@ -40,6 +42,7 @@
 !/ui/icons.svg
 !/ui/lucide-license.txt
 !/ui/prompt-format.js
+!/ui/prompt-mode.js
 !/ui/prompt-chips.js
 !/ui/ref-composer.js
 !/ui/reference-rules.js

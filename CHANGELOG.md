@@ -1,5 +1,39 @@
 # Tela H3 更新说明
 
+## 2026-12-11 · 扩写现在真看得见视频和音频：OpenAI 兼容层会静默丢视频，改走原生通道
+
+- **现象**：参考图能进模型了，但参考视频怎么都不起作用。查下来是**通道问题，不是规范问题**：`/chat/completions` 只认 `text` 和 `image_url`，`video_url` 内容块会被静默丢弃——`grsai` 甚至直接回「你没有提供任何视频」，`runninghub` 则是忽略。同一个模型换到原生 `generateContent`（`inline_data`）传同一个文件，两家都能准确说出「橘白虎斑猫、白色宇航服、透明泡泡头盔、镜头缓缓推近、太空里的小行星和蓝色鲸鱼」，`usageMetadata` 里明确有 `modality: VIDEO` 的 token 数。
+- **改法**：带素材的扩写一律走供应商的原生 Gemini 通道（`/v1beta/models/{model}:generateContent`，`inline_data` 贴文件，`thinkingConfig.thinkingBudget=0` 免得正文被思考吃掉），纯文本仍走原来稳定的 `/chat/completions`。`grsai` 用 `x-goog-api-key`、`runninghub` 用 `Authorization: Bearer`，按预设自动选。
+- **缩放要分素材类型**：图片压到 896px / JPEG 82（约 40 KB）；视频压成 480p / 12fps / 只取前 15 秒（5.8 MB → 136 KB，整次扩写 13 秒；不压的话原片 21 MB 也能过，但一次要等 50 秒）；音频转成 16 kHz 单声道 / 最多 30 秒。原片只用于渲染，不进模型。
+- **转码环境抖了也不丢素材**：Windows 服务进程里偶发 `rc=5` 且 ffmpeg 无任何输出（管道问题），改成「换临时目录重试一次 → 仍失败就直接送原片（≤30 MB）」。宁可慢、费 token，也不能让「参考视频没送上」悄悄发生。
+- **失败要说清楚**：`media_sent` / `media_skipped` 一并返回，面板状态行写「已进模型 图 1 · 视频 1」，没送上的点名带原因（`<Video 1>（视频转码失败…）`）；素材全都送不上时直接报错停下，不生成。
+- **顺手修的两个坑**：`manage.py` 在 Windows 上用 `taskkill /F /T` 结束整棵进程树——以前 `proc.kill()` 只杀父进程，uvicorn worker 残留继续用旧代码应答，看着像「改了没生效」；`_defects` 的标签检查漏了 `<Audio>`，纯音频参考会被误判「标签缺失」。
+- **验证**：真模型跑通 t2v（chat 通道）、i2va 单图、fl2va 两图、ref2va 图+视频混合（`IMAGE 1089 + VIDEO 544 + TEXT 6088`）、纯视频（runninghub 与 grsai 各连续 3 次）、纯音频（`AUDIO 127`）；端到端在页面上连续两次「已进模型 图 1 · 视频 1」。`test_prompt_modes.py` 74 项、`test_prompt_mode.js` 17 项全绿。
+
+## 2026-12-11 · 扩写终于真看得到参考图：图没带上就直接停，不再瞎写
+
+- **现象**：带 @图1 扩写、生成出来的视频跟参考图毫无关系（参考图是白柱上的彩色 C9 灯串，成片是暖金色光的女孩）。查下来不是视频模型看不见图——用一份「照着参考图写」的提示词跑同一条 `--ref`，成片几乎还原了参考图（白柱、彩色锥形灯泡、彩色虚化背景）。
+- **根因**：扩写请求里**从来没带图**（只带了 `kind` 计数和素材清单的文字），模型只能按文字想象，于是写出「warm golden glow / magical atmosphere」，跟参考图的彩色 C9 正好相反；引擎照着文字画，参考图自然被文字覆盖。
+- **之前「供应商不支持视觉」的判断是错的**：那次用的是 1.8 MB 原图 base64，被 `400 rix_api_error` 挡掉，误判成没有视觉能力。压到 896px / JPEG 82（约 40 KB）后，`runninghub` 与 `grsai` 两家都正常返回图像描述（实测能说出「彩色 C9 灯泡缠在白柱上、背景彩色圣诞树」）。
+- **改法就是一次多模态请求**：`prompt_ai` 给用户消息按标签顺序贴上参考图（`Attached reference <Picture 1> (文件名):` + `image_url` data URL），首尾帧模式把关键帧图按 `<Picture 1>/<Picture 2>` 一起贴上（前端 `keyframes` 现在传素材 id 而不是布尔值）；规范块在有图时改为「你看到的颜色/灯型/材质/环境必须与图一致，不许编一个调色板」。
+- **不降级**：图没带上、读不出来、或供应商拒收图，一律抛错停下并说明原因（「这家供应商没有接收参考图…换一个支持图片输入的供应商再扩写」），绝不静默退回纯文本——否则稿子看着正常、成片必然跑偏，白白浪费一次渲染。
+- **提前知道**：扩写返回 `images_sent`，结构面板状态行直接写「参考图已进模型 N 张」。
+- **验证**：同一份用户原稿（小女孩仰脸看灯串 + 舞蹈 + @图1 锁外观）真模型扩写，输出变成 `<Picture 1> … faceted cone bulbs glowing in vibrant red, amber, green, cyan, and blue wrapped around a white banister post against a soft, colorful bokeh backdrop`，`images_sent=1`、`complete=true`；首尾帧两张关键帧 `images_sent=2`；纯文本请求仍是纯文本。`test_prompt_modes.py` 66 项（新增 5 项覆盖：拒收图直接报错且只请求一次、多模态 content、压缩后的 jpeg、无素材时纯文本），`test_prompt_mode.js` 17 项，全绿。
+
+## 2026-12-11 · 扩写改走官方规范：五种模式按素材状态自动判定，参考规则真正传给模型
+
+- **根因**：扩写从来没调用过官方技能，`prompt_ai.py` 里是一段手写规则；官方有 5 种模式，这里只有 3 种（图生视频 / 尾帧全塞进首尾帧），Ref2VA 的六段与 `fully_preserved / partially_preserved / attribute_transfer / weak_reference` 词表整块缺失。更关键的是请求只把素材收成 `image/video/audio` 计数，图本身、素材标签、你在「素材使用规则」里设的角色与保留方式都没传过去，模型只能靠猜——它会凭空写出「参考图里小女孩的脸」，而那张图其实只有灯串。
+- **规范来源改为官方原文**：`skills/h3-prompt-writing/` 逐字放进 `SKILL.md`、`references/base-en.txt`、`references/ref-en.txt`（仓库与提交号记在 `SOURCE.md`）。扩写按模式注入原文：基础四种用 base-en，全能参考用 ref-en；文件缺失直接报错，不退回手写摘要。
+- **补全五种模式**：T2VA / I2VA / FL2VA / L2VA / Ref2VA 各自首行按官方原句生成（`For the target video, at 0.00 seconds …`；`How the reference pictures align … Picture 2 … S.SS`），FL2VA/L2VA 的 `[Shot N]` 与两位小数时长在正文定稿后自动校准。以前 `_clean` 按字段切会把对齐行吃掉，现在按首行位置切。
+- **素材结构化**：前端从正文的规则行读出 `role / retention / shots / note`（走 `ReferenceRules.parse`，角色用官方词表），后端按引擎顺序编号 `<Picture N> / <Video N> / <Audio N>` 一起交给模型；规范块里写死「标签不得重编号、用户设的保留要求不得改写、看不见素材就不要编造外观」。
+- **模式自动适配**：新增 `ui/prompt-mode.js`，模式只由素材槽位推导（首帧→图生视频、尾帧→尾帧、两张→首尾帧、参考区有素材→全能参考）。1~2 张纯图时先问一次分类器，置信 ≥ 0.7 且张数匹配才改按另一种模式扩写，并把素材搬进对应槽位、界面提示「已按 X 扩写 · 点模式按钮可换回」；点回原模式按原样还原。含视频或 3 张以上不换。
+- **提交校验**：扩写稿记住自己按哪种模式写的，提交时模式对不上就不再静默发送，直接提示重新扩写（以前会按首尾帧的稿子走全能参考，参考图等于白给）。
+- **镜头时间归一化**：`At 03.00` / `3.5` / `1:03.5` 一律机械改写成官方 `MM:SS.mmm`，超出时长或倒序才交给模型返修，最多两次；接口同时返回剩余问题，面板不再只说「字段不完整」。正文里散着写的 `at 06.000` 也一起归一（官方首句里的 `at 0.00 seconds` 不动）。
+- **首行与保留段逐字对齐官方**：FL2VA 的第二张图写成官方原句 `Picture 2 (from Shot N)`（以前自造了方括号，官方 FL2VA 没有）；Ref2VA 的 `retention_analysis` 漏写 `appears in`（写成 `([Shot 1])` 或 `(in [Shot 1])`）时机械补回官方式样。
+- **示例抄袭检测**：官方规范里带示例句，模型偶尔整句照抄（面包店、雨中骑车、玻璃杯）。命中示例原句即判不合格并返修，要求写用户自己的场景。
+- **供应商重试**：grsai 偶发 `please try again` / 429 时退避重试 3 次（3s、9s），不再一点扩写就报 400。
+- **测试**：`test_prompt_modes.py`（5 种模式首行/段落/素材清单/返修/时间格式/保留段写法/示例抄袭/缺失规范，61 项）、`test_prompt_mode.js`（模式推导与搬槽位，17 项）；真模型跑 t2v / i2va / fl2va / l2va / ref2va / 两图自动换六种，全部 `complete=true`、`problems=[]`；页面端到端验证「两张图 + 全能参考 → 自动改首尾帧 → 点回全能参考素材还原 → 单图首帧转参考带回 1 张 → 纯文本不误加首行 → 模式不一致时拒绝提交并提示」。
+
 ## 2026-12-11 · 长视频不再爆显存：预算按实时可用给，失败自动降档
 
 - **根因是「告诉引擎的显存是假的」**：`TELA_VRAM_BUDGET` 原来按显卡总量传（16 GB 卡 → `16gb` = 16384 MiB），而实际可用只有 14.2 G；引擎按这个上限把 50/50 权重全铺进去，长片再叠激活就必然越界。所以短片能出、长片崩。

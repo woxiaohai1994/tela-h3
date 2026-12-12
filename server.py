@@ -1082,10 +1082,15 @@ class SubmitReq(BaseModel):
 
 class ExpandPromptReq(BaseModel):
     draft: str = Field(..., min_length=1, max_length=4000)
-    mode: str = "t2v"
+    # 五种提示词模式；空 = 按素材槽位推导（前端正常都会传）
+    mode: Optional[str] = None
     seconds: float = 4.0
     size: Optional[list] = None
+    # 按引擎顺序：{"id", "role", "retention", "shots", "note"}；也兼容旧的纯 id 字符串
     refs: list = []
+    # {"first": bool, "last": bool}：只有关键帧模式才有
+    keyframes: dict = {}
+    auto_mode: bool = True
     previous: Optional[str] = None
     previous_draft: Optional[str] = None
     include_previous: bool = False
@@ -1304,14 +1309,54 @@ def prompt_test(body: dict):
 
 @app.post("/api/prompt/expand")
 def prompt_expand(req: ExpandPromptReq):
-    kinds = []
-    for aid in req.refs[:12]:
-        item = assets.get(str(aid))
-        if item:
-            kinds.append(item["kind"])
+    """按官方规范扩写。
+
+    素材不只是「有几张图」：把 tag、角色、保留方式、镜号范围一起交过去，
+    模型才知道每条参考在图里该起什么作用（以前只传 kind，它只能猜）。
+    """
+    catalog = {a["id"]: a for a in assets.list()}
+    counters = {"image": 0, "video": 0, "audio": 0}
+    refs = []
+    for raw in req.refs[:12]:
+        aid = str(raw.get("id") if isinstance(raw, dict) else raw)
+        item = catalog.get(aid)
+        if not item:
+            continue
+        kind = item["kind"]
+        counters[kind] += 1
+        rules = raw if isinstance(raw, dict) else {}
+        try:
+            file_path = str(UPLOAD_DIR / item.get("name", ""))
+        except Exception:
+            file_path = ""
+        refs.append({
+            "label": "<%s %d>" % (tr.LABEL[kind], counters[kind]),
+            "kind": kind,
+            "tag": item.get("tag", ""),
+            "name": item.get("name", ""),
+            "path": file_path if item.get("name") else "",
+            "role": str(rules.get("role") or ""),
+            "retention": str(rules.get("retention") or ""),
+            "shots": rules.get("shots") or [],
+            "note": str(rules.get("note") or ""),
+        })
+    keyframes = {"first": bool((req.keyframes or {}).get("first")),
+                 "last": bool((req.keyframes or {}).get("last"))}
+    # 关键帧图也让扩写模型看一眼：以前只传了「有没有首帧/尾帧」两个布尔值
+    frames_images = []
+    for key in ("first", "last"):
+        value = (req.keyframes or {}).get(key)
+        aid = value if isinstance(value, str) else ""
+        item = catalog.get(aid)
+        if not item or item.get("kind") != "image":
+            continue
+        frames_images.append({"key": key, "name": item.get("name", ""),
+                              "path": str(UPLOAD_DIR / item.get("name", "")) if item.get("name") else ""})
     try:
         return prompt_ai.expand(
-            req.draft, mode=req.mode, seconds=req.seconds, size=req.size, refs=kinds,
+            req.draft, mode=req.mode, seconds=req.seconds, size=req.size,
+            refs=refs, keyframes=keyframes, auto_mode=req.auto_mode,
+            frames_images=frames_images,
             previous=req.previous, previous_draft=req.previous_draft,
             include_previous=req.include_previous,
             provider=req.provider)
