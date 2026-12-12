@@ -7,7 +7,7 @@
       content="width=device-width,initial-scale=1,viewport-fit=cover"
     />
     <title>Tela H3 · 视频工作台</title>
-    <link rel="stylesheet" href="/ui/style.css?v=interact31" />
+    <link rel="stylesheet" href="/ui/style.css?v=profiles1" />
     <link rel="stylesheet" href="/ui/structure.css?v=interact31" />
     <link rel="stylesheet" href="/ui/port/canvas-video-edit.css"/>
     <link rel="stylesheet" href="/ui/port/image-annotation-tools.css"/>
@@ -354,6 +354,7 @@
           <div id="editParameters" popover="auto">
           <strong>生成参数</strong><small id="editSize"></small>
           <select id="engineChoice" aria-label="参考模式"><option value="auto">自动匹配</option><option value="soft">全能参考</option></select>
+          <select id="editProfile" aria-label="画质" hidden></select>
           <select id="editFamily" aria-label="模型精度"></select><select id="editSpeed" aria-label="采样方案"></select>
           <select id="editPrecision" aria-label="计算精度"><option value="fast">快速</option><option value="high">高精度</option></select>
           <select id="editSeconds" aria-label="生成时长"></select>
@@ -396,7 +397,7 @@
     <script src="/ui/reference-rules.js?v=interact31"></script>
     <script src="/ui/structure-panel.js?v=interact31"></script>
     <script defer src="/ui/tooltip.js?v=tip2"></script>
-    <script type="module" src="/ui/app.js?v=interact31"></script>
+    <script type="module" src="/ui/app.js?v=profiles1"></script>
   <script defer src="/ui/h3-queue.js"></script>
 </body>
 </html>

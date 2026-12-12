@@ -313,6 +313,7 @@ def render(source, p, library, on_line, cancel):
             k: p[k] for k in ("frames", "seed", "family", "lora", "fidelity", "audio")
         }
         kw.update(
+            render_profile=p.get("render_profile"),
             size=tuple(p["size"]),
             out_path=str(raw),
             on_progress=on_line,

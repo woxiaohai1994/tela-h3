@@ -605,6 +605,7 @@ def _with_media(user: str, refs: list, frames_images: list | None = None):
         if kind not in MEDIA_LIMITS or not path:
             continue
         name = item.get("name") or "file"
+        why = ""
         if kind == "image":
             ok = put(item["label"], _image_part(path), "image",
                      "Attached reference %s (%s):" % (item["label"], name))

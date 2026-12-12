@@ -11,11 +11,10 @@
 （标记 rough），跑几单后自动收敛到本机实测值。
 
 核心约定：
-  - 预算一律用 MiB 直传给引擎（`TELA_VRAM_BUDGET=11632mb`），不再用 6/8/12/16
-    档位表。档位表只描述"权重装得下吗"，回答不了"这一单装得下吗"。
+  - 默认用 MiB 直传动态预算，画质优先且显存充足时允许引擎自行规划。
   - 峰值 = 基线占用（系统/浏览器/其它软件）+ 常驻权重 + 激活值。
     基线由开跑前的 used_mb 得到，所以别的软件多占 6G 会自动反映进预算。
-  - 时间窗口只做保底：预测峰值装不下时才切段，短片完全不加窗口参数。
+  - 短片默认交给引擎决定是否分段，首尾帧不启用窗口。
 """
 
 from __future__ import annotations
@@ -49,7 +48,7 @@ REF_MB = 700
 # 每帧耗时先验：0.9 MP、8 步基准。实测 4 步 1280×704 是 0.30–0.50 秒/帧，
 # 换算到 8 步约 0.64，所以先验按 0.64 起（宁可高估，别把正常任务判成病态）。
 SPF_PRIOR = 0.64
-VALID_FRAMES = [1, 5, 22, 39, 56, 73, 90, 124, 141, 243, 362, 481, 597]
+VALID_FRAMES = [1, 5, 22, 39, 56, 73, 90, 124, 141, 243, 362, 481, 600]
 STEPS = {"turbo4": 4, "turbo4_ref2va": 4, "turbo8": 8, "turbo8_ref2va": 8,
          "pika_fl2va": 6, "pika_ref2va": 6, "none": 25}
 
@@ -112,7 +111,7 @@ def snap_frames(n: int) -> int:
     if n <= 5:
         return 5
     k = -(-(n - 5) // 17)
-    return min(VALID_FRAMES[-1], 17 * k + 5)
+    return 17 * k + 5
 
 
 def snap_window(n: int) -> int:
@@ -260,12 +259,13 @@ def spf_estimate(mode: str, mpix: float, frames: int, steps: int) -> tuple:
 # ---------------------------------------------------------------- 规划
 
 def resolve(*, mode: str, size, frames: int, refs: int = 0, steps: int = 8,
-            gpu: Optional[dict] = None, allow_window: bool = True) -> dict:
+            gpu: Optional[dict] = None, allow_window: bool = True,
+            render_profile=None, fp4_capable=False, memory_retry=False) -> dict:
     """开跑前算清这单要多少显存，并定下预算、窗口、超时。
 
     返回的 dict 直接喂给 tela_runner：budget_arg / window_* / timeout_s。
     """
-    g = gpu or read_gpu()
+    g = read_gpu() if gpu is None else gpu
     free = int(g.get("free_mb") or 0)
     used = int(g.get("used_mb") or 0)
     total = int(g.get("total_mb") or 0)
@@ -273,6 +273,9 @@ def resolve(*, mode: str, size, frames: int, refs: int = 0, steps: int = 8,
     frames = snap_frames(frames)
     mpix = w * h / 1e6
 
+    measured = free > 0
+    if render_profile and "free_mb" in g and free < 2560:
+        raise ValueError("当前可用显存不足，请释放显存后重试")
     if free <= 0:
         # 读不到实时显存时不能假装"还剩很多"：按总量的 60% 保守假设，
         # 宁可慢一点也不能给超。
@@ -303,8 +306,24 @@ def resolve(*, mode: str, size, frames: int, refs: int = 0, steps: int = 8,
             window = cand
             overlap = max(0, (window // 4) // 17 * 17)
             act = act_model(mode, mpix, window, refs)
-    # 小卡上不能"凭空多给"：预算绝不能超过真实可用，否则就是主动 OOM。
+    # 5090 实测的 720p 长参考片。只在相近负载复用 226/39，
+    # 低显存、其它画幅保留原来的流式策略，避免切段反而拖慢。
+    if memory_retry and allow_window:
+        window = min(window or frames, 141 if free >= 14 * 1024 else 90)
+        act = act_model(mode, mpix, window, refs)
+    elif (render_profile in ("preview", "balanced") and allow_window and not window
+            and mode == "ref2va" and refs >= 2 and measured and budget >= 22 * 1024
+            and 0.8 <= mpix <= 1.05 and frames >= 481):
+        window, overlap = 226, 39
+        act = act_model(mode, mpix, window, refs)
     budget = max(2048, min(budget, free - slack))
+    # 画质档只在有足够余量时放宽预算。低显存仍用按单计算的 MiB。
+    native = render_profile == "quality" and measured and not window and budget >= 24 * 1024
+    pin = bool(render_profile and allow_window and mode in ("t2v", "ref2va"))
+    if pin and window:
+        overlap = min(39, window - 17)
+    dna = (render_profile == "preview" and mode == "ref2va" and refs > 0
+           and measured and not window and frames <= 362 and act < budget * 0.55)
 
     spf, spf_n = spf_estimate(mode, mpix, frames, steps)
     per_window = window or frames
@@ -321,8 +340,10 @@ def resolve(*, mode: str, size, frames: int, refs: int = 0, steps: int = 8,
         mode=mode, size=(w, h), frames=frames, refs=refs, steps=steps,
         free_mb=free, used_mb=used, total_mb=total, slack_mb=slack,
         k=ACT_PER_MPX_FRAME, k_samples=0, rough=spf_n < 3,
-        act_mb=round(act, 1), budget_mb=int(budget),
-        budget_arg=f"{int(budget)}mb",
+        act_mb=round(act, 1), budget_mb=None if native else int(budget),
+        budget_arg="auto" if native else f"{int(budget)}mb",
+        render_profile=render_profile, pin=pin, dna=dna,
+        fp4_attention=bool(fp4_capable and render_profile in ("preview", "balanced")),
         window_frames=int(window), window_overlap=int(overlap), windows=n_win,
         s_per_frame=round(spf, 3), s_per_step=round(s_per_step, 3),
         spf_samples=spf_n,
@@ -333,7 +354,13 @@ def resolve(*, mode: str, size, frames: int, refs: int = 0, steps: int = 8,
 
 
 def window_args(plan: dict) -> list:
-    """窗口参数只在真的需要时出现，短片一个参数都不加。"""
+    """Pin 也用于引擎自行触发的分段，短片不指定窗口长度。"""
+    if plan and plan.get("pin"):
+        args = ["--window-blend", "pin"]
+        if plan["window_frames"]:
+            args += ["--window-frames", str(plan["window_frames"]),
+                     "--window-overlap", str(plan["window_overlap"])]
+        return args
     if not plan or not plan.get("window_frames"):
         return []
     return ["--window-frames", str(plan["window_frames"]),
@@ -346,14 +373,15 @@ def describe(plan: dict) -> str:
     if not plan:
         return ""
     src = "粗估" if plan.get("rough") else "实测 %d 单" % plan.get("spf_samples", 0)
-    head = (f"显存 {plan['free_mb']/1024:.1f}G 可用 → 预算 {plan['budget_mb']/1024:.1f}G"
+    budget = plan['budget_arg']
+    head = (f"显存 {plan['free_mb']/1024:.1f}G 可用 → 预算 {budget}"
             f"（{'每段' if plan.get('window_frames') else ''}激活约 "
             f"{plan['act_mb']/1024:.1f}G，k={plan['k']} {src}）")
     if plan.get("window_frames"):
         head += (f"｜分 {plan['windows']} 段，每段 {plan['window_frames']} 帧"
                  f"（重叠 {plan['window_overlap']}）")
     else:
-        head += "｜单趟"
+        head += "｜窗口由引擎决定" if plan.get("pin") else "｜单趟"
     return head
 
 
@@ -465,6 +493,11 @@ def attempts(params: dict) -> list:
     每一次都是完整的一单，失败就按顺序往下降，最多三次。
     """
     out = [{}]
+    if params.get("render_profile"):
+        # 自动档只重试分段，不把竖屏重试成横屏。
+        if params.get("mode") in ("ref2va", "t2v") and params.get("frames", 0) > 141:
+            out.append({"memory_retry": True})
+        return out
     size = params.get("size")
     if size:
         try:

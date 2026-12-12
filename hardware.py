@@ -38,6 +38,20 @@ def reference_turbo(installed):
     return [k for k, weight in REF_TURBO.items() if weight in installed["adapters"]]
 
 
+def render_profiles(mode, installed):
+    """Resolve once per checkpoint type. Never substitute a weight for the other engine."""
+    pika = "pika_" + mode
+    preferences = {
+        "preview": ("turbo4", pika, "turbo8"),
+        "balanced": (pika, "turbo4", "turbo8"),
+        "quality": ("turbo8", pika, "turbo4"),
+    }
+    return {
+        key: next((s for s in order if adapter_key(mode, s) in installed["adapters"]), "none")
+        for key, order in preferences.items()
+    }
+
+
 BASE = [k for k in LOCK if k.startswith(("text_encoders/", "vae/"))]
 
 

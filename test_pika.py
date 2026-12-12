@@ -3,11 +3,80 @@ import unittest
 from unittest.mock import patch
 
 import tela_runner as tr
+import hardware as hw
+import vram_plan as vp
+import test_continuation_controls as fixtures
+
+
+class RenderProfiles(unittest.TestCase):
+    setUp = fixtures.ContinuationControls.setUp
+
+    def test_profiles_go_through_queue_and_use_live_gpu(self):
+        s = self.server
+        for profile, sampler, steps in (("preview", "turbo4", 4),
+                                        ("balanced", "pika_fl2va", 6),
+                                        ("quality", "turbo8", 8)):
+            with self.subTest(profile=profile):
+                req = s.SubmitReq(mode="t2v", prompt="test", render_profile=profile,
+                                  size=[704, 1280], frames=243, lora="none", seed=5)
+                task = s.queue.get(s.submit(req)["task"]["id"])
+                self.assertEqual(task.params["lora"], sampler)
+                self.assertEqual(task.params["fidelity"], "high" if steps == 8 else "fast")
+                with patch.dict(tr.GPU, cc="12.0"), patch.object(vp, "read_gpu", return_value={
+                        "total_mb": 32607, "free_mb": 27000}):
+                    s.queue._dispatch_once(task, task.params, None)
+                args = self.render.call_args.args[0]
+                plan = self.render.call_args.kwargs["plan"]
+                self.assertEqual(plan["steps"], steps)
+                self.assertEqual(plan["budget_arg"] == "auto", steps == 8)
+                self.assertEqual("attn=fp4" in args, steps != 8)
+                self.assertEqual("dit=nvfp4a8" in args, steps == 8)
+                self.assertNotIn("--ref-cache", args)
+                self.assertNotIn("--window-frames", args)
+                self.assertIn("704x1280", args)
+                with patch.dict(tr.GPU, cc="8.9"), patch.object(vp, "read_gpu", return_value={
+                        "total_mb": 16384, "free_mb": 11000}):
+                    s.queue._dispatch_once(task, task.params, None)
+                self.assertNotIn("attn=fp4", self.render.call_args.args[0])
+                self.assertLess(self.render.call_args.kwargs["plan"]["budget_mb"], 11000)
+
+    def test_inventory_and_legacy(self):
+        s = self.server
+        self.assertEqual(s.presets()["render_profiles"]["ref2va"]["balanced"], "pika_ref2va")
+        self.inventory["adapters"] = ["turbo8", "turbo4_ref2va"]
+        self.assertEqual(hw.render_profiles("ref2va", self.inventory)["quality"], "turbo4")
+        self.assertEqual(hw.render_profiles("fl2va", self.inventory)["preview"], "turbo8")
+        req = s.SubmitReq(mode="t2v", prompt="test", lora="none", fidelity="high")
+        self.assertEqual(s.generation_model("fl2va", req)["lora"], "none")
+        with self.assertRaises(ValueError):
+            s.SubmitReq(mode="t2v", prompt="test", render_profile="unknown")
+
+    def test_duration_pressure_and_cache(self):
+        def plan(**changes):
+            settings = dict(mode="ref2va", size=(1280, 704), frames=362, refs=2,
+                            gpu=dict(free_mb=27000, total_mb=32607), render_profile="preview")
+            return vp.resolve(**dict(settings, **changes))
+        self.assertIn("dna", tr._video_args(plan()))
+        self.assertFalse(plan(render_profile="balanced")["dna"])
+        self.assertFalse(plan(gpu={})["dna"])
+        self.assertFalse(plan(gpu={"free_mb": 9000}, size=(1920,1088))["dna"])
+        long = plan(frames=597)
+        self.assertEqual((long["frames"], long["window_frames"], long["window_overlap"],
+                          long["windows"]), (600, 226, 39, 3))
+        self.assertIn("pin", tr._video_args(long))
+        self.assertNotIn("--ref-cache", tr._video_args(long))
+        self.assertEqual(plan(memory_retry=True)["window_frames"], 141)
+        self.assertFalse(plan(frames=600, render_profile="quality")["window_frames"])
+        self.assertFalse(plan(frames=600, mode="fl2va", allow_window=False)["pin"])
+        self.assertEqual(vp.window_args(plan(render_profile=None)), [])
+        with self.assertRaises(ValueError):
+            plan(gpu={"free_mb": 0, "total_mb": 32607})
 
 
 class PikaTests(unittest.TestCase):
     def command(self, fn, adapter, **kwargs):
         with patch.object(tr, "video_weights", return_value=("test.safetensors", "nvfp4")), \
+             patch.object(vp, "read_gpu", return_value={"free_mb": 26000, "total_mb": 32607}), \
              patch.object(tr.Path, "exists", return_value=True), \
              patch.object(tr, "run_tela", side_effect=lambda args, **kw: args):
             return fn("测试", lora=adapter, out_path="sample.mp4", **kwargs)

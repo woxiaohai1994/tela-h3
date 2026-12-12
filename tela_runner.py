@@ -361,17 +361,21 @@ def run_tela(args: list, *, timeout: Optional[int] = None,
             pass
         return res
 
-    note = vp.describe(plan)
-    if note:
-        lines.append("[plan] " + note)
-        if on_progress:
-            try:
-                on_progress("[plan] " + note, False)
-            except Exception:
-                pass
-
     try:
         env = _base_env(plan)
+        if plan:
+            budget = env["TELA_VRAM_BUDGET"]
+            if budget != plan.get("budget_arg"):
+                match = re.fullmatch(r"(\d+)([mg])i?b", budget.lower())
+                plan.update(budget_arg=budget, budget_mb=(
+                    int(match[1]) * (1024 if match[2] == "g" else 1) if match else None))
+            note = "[plan] " + vp.describe(plan)
+            lines.append(note)
+            if on_progress:
+                try:
+                    on_progress(note, False)
+                except Exception:
+                    pass
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -394,6 +398,8 @@ def run_tela(args: list, *, timeout: Optional[int] = None,
                     # HUD 重绘行不进货到日志（一次渲染几千行），只喂给进度解析
                     if not hud:
                         lines.append(line)
+                        if "[tela:perf]" in line and "ref_cache=" in line:
+                            plan["ref_cache_report"] = line.split("ref_cache=", 1)[1].split()[0]
                     else:
                         d = parse_hud(line)
                         if d:
@@ -577,6 +583,24 @@ def _quant_args(fidelity="fast",family="nvfp4"):
     return ["--quant", "dit="+hw.quant(family,fidelity), "--quant", "vae-video-dec=int8"]
 
 
+def _video_plan(mode, size, frames, lora, family, fidelity, kw, refs=0):
+    profile = kw.pop("render_profile", None)
+    return vp.resolve(mode=mode, size=size, frames=frames, refs=refs,
+                      steps=vp.STEPS.get(lora, 8), allow_window=mode != "fl2va",
+                      render_profile=profile, memory_retry=kw.pop("memory_retry", False),
+                      fp4_capable=(family == "nvfp4" and fidelity == "fast"
+                                   and GPU.get("cc") in ("12.0", "12.1")))
+
+
+def _video_args(plan):
+    args = vp.window_args(plan)
+    if plan.get("fp4_attention"):
+        args += ["--quant", "attn=fp4"]
+    if plan.get("dna"):
+        args += ["--ref-cache", "dna"]
+    return args
+
+
 # ---------------------------------------------------------------- 四种模式
 
 # Pika's raw times are [1000, 750, 500, 250, 100, 40, 0].
@@ -605,8 +629,7 @@ def run_t2v(prompt: str, *, size=(1280, 704), frames: int = 73, seed: int = -1,
     frames = snap_frames(frames)
     w, h = snap_size(*size)
     out = Path(out_path) if out_path else _new_out_path(".mp4", "t2v")
-    plan = vp.resolve(mode="t2v", size=(w, h), frames=frames,
-                      steps=vp.STEPS.get(lora, 8))
+    plan = _video_plan("t2v", (w, h), frames, lora, family, fidelity, kw)
 
     args = [
         "--models", MODELS_DIR,
@@ -615,7 +638,7 @@ def run_t2v(prompt: str, *, size=(1280, 704), frames: int = 73, seed: int = -1,
         "--spark", "on",
         *video_sampling("fl2va", lora),
         "--size", f"{w}x{h}", "--frames", frames,
-        *vp.window_args(plan),
+        *_video_args(plan),
         "--audio", audio, "--seed", seed,
         "--preview", "on",
         "--prompt", prompt,
@@ -641,8 +664,7 @@ def run_ref2va(prompt: str, refs: list, *, size=(1280, 704), frames: int = 73,
     frames = snap_frames(frames)
     w, h = snap_size(*size)
     out = Path(out_path) if out_path else _new_out_path(".mp4", "ref2va")
-    plan = vp.resolve(mode="ref2va", size=(w, h), frames=frames, refs=len(refs),
-                      steps=vp.STEPS.get(lora, 6))
+    plan = _video_plan("ref2va", (w, h), frames, lora, family, fidelity, kw, refs=len(refs))
 
     args = [
         "--models", MODELS_DIR,
@@ -664,7 +686,7 @@ def run_ref2va(prompt: str, refs: list, *, size=(1280, 704), frames: int = 73,
 
     args += [
         "--size", f"{w}x{h}", "--frames", frames,
-        *vp.window_args(plan),
+        *_video_args(plan),
         "--audio", audio, "--seed", seed,
         "--preview", "on",
         "--prompt", prompt,
@@ -692,8 +714,8 @@ def run_fl2va_keyframes(prompt: str, *, first_frame: Optional[str] = None,
     out = Path(out_path) if out_path else _new_out_path(".mp4", "fl2va")
     # 首尾帧和 --keyframe-until 不在 windowed MultiDiffusion 的支持范围内，
     # 所以这个模式不切段，只靠预算和分辨率保。
-    plan = vp.resolve(mode="fl2va", size=size or (1280, 704), frames=frames,
-                      steps=vp.STEPS.get(lora, 8), allow_window=False)
+    plan = _video_plan("fl2va", size or (1280, 704), frames, lora, family, fidelity,
+                       kw, refs=sum(map(bool, (first_frame, last_frame))) if kw.get("render_profile") else 0)
 
     args = [
         "--models", MODELS_DIR,
@@ -701,6 +723,7 @@ def run_fl2va_keyframes(prompt: str, *, first_frame: Optional[str] = None,
         *_quant_args(fidelity,family),
         "--spark", "on",
         *video_sampling("fl2va", lora),
+        *_video_args(plan),
         "--frames", frames,
         "--audio", audio, "--seed", seed,
         "--preview", "on",

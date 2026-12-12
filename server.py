@@ -858,7 +858,8 @@ class Queue:
                 # 这一单到底给了多少显存、有没有分段、超时给了多久——留档可查
                 t.params["vram_plan"] = {
                     k: res.plan.get(k) for k in
-                    ("budget_mb", "free_mb", "act_mb", "window_frames", "windows",
+                    ("budget_mb", "budget_arg", "free_mb", "total_mb", "act_mb",
+                     "window_frames", "window_overlap", "windows", "fp4_attention", "ref_cache_report",
                      "expect_s", "timeout_s", "rough", "gpu_error")
                 }
             out = res.out_path
@@ -867,7 +868,8 @@ class Queue:
                 # Record actual CLI options, excluding paths to user inputs and prompt text.
                 opts = {}
                 for i, flag in enumerate(res.cmd[:-1]):
-                    if flag in {"--checkpoint","--quant","--lora","--sampler","--cfg","--shift","--knots","--steps","--spark","--seed"}:
+                    if flag in {"--checkpoint","--quant","--lora","--sampler","--cfg","--shift","--knots","--steps","--spark","--seed",
+                                "--ref-cache","--window-blend","--window-frames","--window-overlap"}:
                         opts.setdefault(flag[2:], []).append(res.cmd[i+1])
                 t.params["engine_options"] = opts
                 t.result = {
@@ -910,21 +912,26 @@ class Queue:
         plans = vp.attempts(t.params) if t.mode in ("t2v", "ref2va", "fl2va") else [{}]
         last = None
         for i, patch in enumerate(plans):
+            if patch.get("memory_retry") and last.plan and 0 < last.plan.get("window_frames", 0) <= 141:
+                break
             if i:
                 t.logs.append(f"[retry] 第 {i+1} 次尝试：{patch}")
                 t.progress = f"降档重试（第 {i+1} 次）"
             supply = dict(t.params, **patch)
             last = self._dispatch_once(t, supply, on_line)
             if last.ok:
-                if patch:
+                if patch and not patch.get("memory_retry"):
                     t.params.update(patch)
                 return last
-            if not vp.retryable(last.error):
+            if i + 1 == len(plans) or not vp.retryable(last.error):
                 return last
         return last
 
     def _dispatch_once(self, t: Task, p: dict, on_line) -> tr.RenderResult:
         kw = {"on_progress": on_line, "cancel_flag": t.cancel, "family":p.get("family")}
+        if p.get("render_profile"):
+            kw["render_profile"] = p["render_profile"]
+            kw["memory_retry"] = p.get("memory_retry", False)
         mode = t.mode
 
         if mode == "continuation":
@@ -1055,6 +1062,7 @@ async def lan_gate(request: Request, call_next):
 # ================================================================ 请求模型
 
 class SubmitReq(BaseModel):
+    render_profile: Optional[str] = Field(None, pattern="^(preview|balanced|quality)$")
     mode: str = Field(..., pattern="^(t2v|ref2va|fl2va)$")
     prompt: str = Field(..., min_length=1)
     size: Optional[list] = None
@@ -1152,6 +1160,7 @@ def presets():
         "frames_seconds": {f: round(tr.frames_to_seconds(f), 2) for f in tr.VALID_FRAMES},
         "loras": {k: {"desc": v[1], "ckpt": v[2]} for k, v in tr.LORAS.items()},
         "installed": {**available, "edit_turbo": hw.reference_turbo(available)},
+        "render_profiles": {m: hw.render_profiles(m, available) for m in hw.MODES},
         "pika_lcm": True,
         "knots": {"pika6": tr.KNOTS_PIKA_6, "turbo4": tr.KNOTS_TURBO_4, "turbo8": tr.KNOTS_TURBO_8,
                   "base25": tr.KNOTS_BASE_25},
@@ -1448,10 +1457,15 @@ def generation_model(mode, req, *, prefer_pika=False, editing=False):
     family = req.family or next(iter(options), None)
     if available["missing"] or family not in options:
         raise HTTPException(400, "缺少公共组件或兼容的 " + mode + " 模型，请运行安装助手")
+    profile = getattr(req, "render_profile", None)
     adapter = req.lora or "none"
-    if prefer_pika and req.lora is None and "pika_" + mode in available["adapters"]:
+    fidelity = req.fidelity
+    if profile:
+        adapter = hw.render_profiles(mode, available)[profile]
+        fidelity = "high" if profile == "quality" else "fast"
+    elif prefer_pika and req.lora is None and "pika_" + mode in available["adapters"]:
         adapter = "pika_" + mode
-    if editing and req.lora is None and hw.adapter_key(mode, "turbo4") in available["adapters"]:
+    if not profile and editing and req.lora is None and hw.adapter_key(mode, "turbo4") in available["adapters"]:
         adapter = "turbo4"
     adapter = hw.sampler_key(mode, adapter)
     weight = hw.adapter_key(mode, adapter)
@@ -1459,7 +1473,7 @@ def generation_model(mode, req, *, prefer_pika=False, editing=False):
         raise HTTPException(400, f"请在安装助手中补装全能参考专用权重 {weight}")
     if weight != "none" and (weight not in available["adapters"] or hw.ADAPTERS[weight][0] != mode):
         raise HTTPException(400, "未安装或不支持该采样方案，请重新选择")
-    return dict(family=family, lora=adapter, fidelity=req.fidelity if family == "nvfp4" else "fast")
+    return dict(family=family, lora=adapter, fidelity=fidelity if family == "nvfp4" else "fast")
 
 
 @app.post("/api/submit")
@@ -1589,6 +1603,7 @@ def video_timeline(name: str):
 
 
 class EditReq(BaseModel):
+    render_profile: Optional[str] = Field(None, pattern="^(preview|balanced|quality)$")
     edit_version: int = Field(1, ge=1, le=2, strict=True)
     version: str = ""
     reference: str = Field("image", pattern="^(image|video)$")

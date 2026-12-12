@@ -4,8 +4,13 @@
 """
 from __future__ import annotations
 
+import base64
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
+from pathlib import Path
 
 os.environ.setdefault("TELA_LLM_API_KEY", "test-key")
 
@@ -238,8 +243,13 @@ finally:
 
 print("== 素材必须真的进模型，不许静默降级 ==")
 seen = []
-IMG = "E:/MiniMax H3/tela-h3/uploads/1796959356598_2865eb.jpg"
-VID = "E:/MiniMax H3/tela-h3/uploads/1796954970748_279d31.mp4"
+root = Path(__file__).resolve().parent
+IMG = str(root / "example-cat.jpg")
+media_dir = tempfile.TemporaryDirectory()
+VID = str(Path(media_dir.name) / "reference.mp4")
+subprocess.run([shutil.which("ffmpeg") or str(root / "bin/bin/ffmpeg.exe"),
+                "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=24",
+                "-t", "1", "-c:v", "libx264", VID], check=True)
 
 
 def fake_native_reject(system, parts, cfg, **kw):
@@ -303,12 +313,13 @@ ai._run = lambda cmd: (False, "rc=5 无输出")
 try:
     part, why = ai._video_part(VID)
     check("视频转码失败退回原片", bool(part) and part["mime"] == "video/mp4" and "original" in why, why)
-    check("原片走 base64 inline", bool(part) and len(part["base64"]) > 1_000_000, str(len(part.get("base64", ""))))
+    check("原片走 base64 inline", bool(part) and base64.b64decode(part["base64"], validate=True) == Path(VID).read_bytes())
     ap, awhy = ai._audio_part("uploads/aud_test.m4a")
     check("音频转码失败也有兜底", (ap is None) or ap["mime"].startswith("audio/") or "original" in awhy,
           str(awhy))
 finally:
     ai._run = old_run
+    media_dir.cleanup()
 check("mime 按扩展名推断", ai._mime_of("x.mov") == "video/quicktime" and ai._mime_of("x.mp3") == "audio/mpeg")
 
 print()

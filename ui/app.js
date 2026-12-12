@@ -102,6 +102,11 @@ window.addEventListener("unhandledrejection", (e) =>
 );
 const modes = { t2v: "文生视频", ref2va: "参考生视频", fl2va: "首尾帧", continuation: "编辑视频" };
 const taskPageSize = 50;
+const profiles = {
+  preview: "快速预览",
+  balanced: "日常均衡",
+  quality: "画质优先",
+};
 const speeds = {
   turbo4: "Turbo · 4 步",
   turbo8: "Turbo · 8 步",
@@ -110,6 +115,7 @@ const speeds = {
   none: "基础模型",
 };
 const defaults = {
+  renderProfile: "balanced",
   aspect: "智能",
   tier: 1,
   layoutVersion: 2,
@@ -251,6 +257,7 @@ function seedFor() {
   return Number.isInteger(n) && n >= 0 && n <= 2147483647 ? n : -1;
 }
 function params() {
+  const model = modelControls();
   return {
     mode: mode(),
     prompt: prompt.value.trim(),
@@ -258,8 +265,8 @@ function params() {
     frames: cfg.frames,
     seed: seedFor(),
     audio: cfg.audio,
-    family:activeFamily(),fidelity:activeFamily()==="nvfp4"?cfg.fidelity:"fast",
-    lora: cfg.speed[mode()],
+    family: model.family, fidelity: model.fidelity, lora: model.speed,
+    render_profile: model.profile,
     refs: frameMode ? [] : refs,
     first_frame: frameMode ? first : null,
     last_frame: frameMode ? last : null,
@@ -1260,13 +1267,20 @@ function sampling(taskMode = mode(), inventory = presets?.installed) {
 }
 function modelControls(taskMode = mode(), config = cfg, inventory = presets?.installed) {
   const key = taskMode === "ref2va" ? "ref2va" : "fl2va";
+  const family = activeFamily(key, config, inventory);
+  const table = presets?.render_profiles?.[key];
+  const profile = table && config.renderProfile !== "legacy"
+    ? (Object.hasOwn(profiles, config.renderProfile) ? config.renderProfile : "balanced")
+    : undefined;
   return {
-    key, taskMode, config, inventory, available: families(key, inventory),
-    family: activeFamily(key, config, inventory), options: sampling(taskMode, inventory),
-    speed: config.speed[taskMode], fidelity: config.fidelity,
+    key, taskMode, config, inventory, available: families(key, inventory), profile,
+    family, options: sampling(taskMode, inventory),
+    speed: profile ? table[profile] : config.speed[taskMode],
+    fidelity: family !== "nvfp4" ? "fast" : profile ? (profile === "quality" ? "high" : "fast") : config.fidelity,
   };
 }
 function selectModel({key, taskMode, config}, field, value) {
+  if (field === "profile") config.renderProfile = value;
   if (field === "family") config.family[key] = value;
   if (field === "speed") config.speed[taskMode] = value;
   if (field === "precision") config.fidelity = value;
@@ -1276,7 +1290,8 @@ function quality(){
  if(!presets?.installed)return presets?"状态未知":"检测中";
  if(presets.installed.missing.length)return "缺少组件";
  if(!activeFamily())return "缺少模型";
- return speeds[cfg.speed[mode()]].replace("基础模型", "基础").replace(" · ", " ");
+ const model = modelControls();
+ return profiles[model.profile] || speeds[model.speed] || "原参数";
 }
 function chip(i, label, dropdown = true) {
   return icon(i) + '<span class="chipLabel">' + esc(label) + '</span>' +
@@ -1310,7 +1325,7 @@ function controls() {
       secondsLabel(cfg.frames),
       quality(),
     ].join(" · "),
-    "生成参数 · " + precisionLabel(activeFamily(), cfg.fidelity),
+    "生成参数 · " + quality(),
   );
   $("#plan").innerHTML =
     icon(
@@ -1491,7 +1506,7 @@ function sizePanel() {
   return (
     pRow("比例", ratio) +
     pRow(
-      "清晰度",
+      "输出尺寸",
       seg(tiers.map((v, i) => ["tier", i, v, !cfg.exact && cfg.tier === i])),
     ) +
     pField("分辨率", `<span class="sizeNote" id="sizeValue">${esc((cfg.size || []).join(" × "))} px</span>`)
@@ -1571,12 +1586,27 @@ function qualityOptions(label, key, current, choices) {
     seg(choices.map(([value, title, , disabled]) => [key, value, title, value === current, disabled])),
   );
 }
+function profileHint({profile, speed}) {
+  if (!profile) return "沿用原任务参数，选择画质后切换为自动设置";
+  const preferred = {preview: "turbo4", balanced: "pika_" + modelKey(), quality: "turbo8"};
+  if (speed !== preferred[profile])
+    return "本机缺少首选采样权重，改用" + (speeds[speed] || "基础模型");
+  return {
+    preview: "先看构图和动作，参考细节可能有变化",
+    balanced: "兼顾速度和细节，适合日常生成",
+    quality: "优先保留细节，生成时间较长",
+  }[profile];
+}
 function qualityPanel(state = modelControls()) {
   const {family, available, options, speed, fidelity, key, inventory} = state;
   if (!inventory) return pField("主模型", "未读取到模型状态，请重启工作台");
   const engine = key === "ref2va" ? "Ref2VA" : "FL2VA";
   if (inventory.missing.length) return pField("主模型", "缺少公共组件，请运行安装助手");
   if (!family) return pField("主模型", `需要 ${engine}，请先安装该模型`);
+  if (presets.render_profiles) {
+    return qualityOptions("画质", "profile", state.profile, Object.entries(profiles)) +
+      `<div class="profileHint" role="status"><span>${profileHint(state)}</span>。切换档位可能改变运镜。<br>开跑时按时长、分辨率和可用显存自动调整。</div>`;
+  }
   const model =
     available.length === 1
       ? pField("主模型", `${engine} · ${modelNames[family]}`)
@@ -1597,8 +1627,11 @@ function qualityPanel(state = modelControls()) {
   return sampler + precision + model;
 }
 
-function syncQualityChoices(root = $("#popup"), {family, speed, fidelity} = modelControls()) {
-  const selected = {family, speed, precision: family === "nvfp4" ? fidelity : null};
+function syncQualityChoices(root = $("#popup"), state = modelControls()) {
+  const {family, speed, fidelity, profile} = state;
+  const hint = root.querySelector(".profileHint span");
+  if (hint) hint.textContent = profileHint(state);
+  const selected = {family, speed, profile, precision: family === "nvfp4" ? fidelity : null};
   for (const button of root.querySelectorAll(".seg [data-set]")) {
     const {set, v} = button.dataset;
     if (!(set in selected)) continue;
@@ -1813,9 +1846,9 @@ function popup(name = "", keep = false, anchor = keep ? popupAnchor : null) {
   else
     box.innerHTML =
       `<div class="bar" style="padding:0 0 4px"><h2>生成参数</h2><span class="grow"></span>${btn("reset", "恢复默认", "", "link")}${ib("dismiss", "x", "收起")}</div>` +
+      `<div class="pSection">${qualityPanel()}</div>` +
       `<div class="pSection">${pCap("画面")}${sizePanel()}${timePanel()}</div>` +
-      `<div class="pSection">${pCap("输出")}${audioPanel()}${batchRow()}</div>` +
-      `<div class="pSection">${qualityPanel()}${seedSection()}</div>`;
+      `<div class="pSection">${pCap("输出")}${audioPanel()}${batchRow()}${seedSection()}</div>`;
   // 面板（dialog）里开参数：把 #popup 搬进 dialog 并按按钮定位。
   // 注意要在 className 被重写之后再搬，否则 inPanel 会被清掉。
   if (popupAnchor) mountPopup(popupAnchor, { anchored: pop === "settings" });
@@ -1900,7 +1933,7 @@ function setChoice(k, v) {
 
   if (k === "frames") cfg.frames = +v;
   if (k === "audio") cfg.audio = v === "none" ? "none" : "generate";
-  if (["family", "speed", "precision"].includes(k)) {
+  if (["family", "speed", "precision", "profile"].includes(k)) {
     selectModel(modelControls(), k, v);
     controls();
     syncQualityChoices();
@@ -2313,6 +2346,7 @@ function reuse(t, tolerant = false) {
   cfg.audio = p.audio;
   if(p.family)cfg.family[modelKey()]=p.family;
   cfg.fidelity = p.fidelity;
+  cfg.renderProfile = p.render_profile || "legacy";
   cfg.speed[p.mode] = p.lora || "none";
   cfg.seed = p.seed < 0 ? "" : p.seed;
   // 复用参数时锁住种子，否则「复用」出来还是随机结果，复现不了。
@@ -2863,8 +2897,15 @@ function routeEdit(s) {
     families("fl2va", s.installed).length;
   const key = hard ? "fl2va" : "ref2va",
     m = modelControls(key, s.config, s.installed);
-  if (!m.options.includes(m.speed)) m.speed = s.config.speed[key] = m.options[0];
+  if (!m.profile && !m.options.includes(m.speed)) m.speed = s.config.speed[key] = m.options[0];
   s.model = m;
+  const automatic = Boolean(presets.render_profiles);
+  $("#editFamily").hidden = automatic;
+  $("#editProfile").hidden = !automatic;
+  if (automatic) choices($("#editProfile"),
+    [...(m.profile ? [] : [["legacy", "沿用原任务参数"]]), ...Object.entries(profiles)],
+    m.profile || "legacy");
+  $("#editSpeed").hidden = automatic;
   choices(
     $("#editFamily"),
     m.available.map((f) => [f, modelNames[f] || f]),
@@ -2884,7 +2925,7 @@ function routeEdit(s) {
     ]),
     m.speed,
   );
-  $("#editPrecision").hidden = m.family !== "nvfp4";
+  $("#editPrecision").hidden = automatic || m.family !== "nvfp4";
   $("#editPrecision").value = m.fidelity;
   const counts = {
     image: marks.length + (p.reference === "image" ? (p.direction === "middle" ? 2 : 1) : 0),
@@ -2901,7 +2942,7 @@ function routeEdit(s) {
     " · 模型生成 " + actual + " 帧（约 " + (actual / 24).toFixed(2) + " 秒）";
   $("#editSummary").textContent = (modelNames[m.family] || "选择模型") +
       " · " +
-      $("#editSpeed").selectedOptions[0]?.textContent +
+      (profiles[m.profile] || $("#editSpeed").selectedOptions[0]?.textContent) +
       " · " +
       s.seconds +
       " 秒 ⌄";
@@ -2946,6 +2987,7 @@ function setSeconds(s, n) {
 $("#editSeconds").onchange = (e) => setSeconds(continuationInfo, +e.target.value);
 $("#engineChoice").onchange = updateContinuation;
 for (const [id, field] of [
+  ["editProfile", "profile"],
   ["editFamily", "family"],
   ["editSpeed", "speed"],
   ["editPrecision", "precision"],
@@ -3050,6 +3092,7 @@ async function openContinuation(t, prior = null) {
     for (const key of ["ref2va", "fl2va"])
       if (sampling(key, s.installed).includes("turbo4")) s.config.speed[key] = "turbo4";
   if (prior?.engine) {
+    s.config.renderProfile = prior.render_profile || "legacy";
     s.config.family[prior.engine] = prior.family;
     s.config.speed[prior.engine] = prior.lora;
     s.config.fidelity = prior.fidelity || "fast";
@@ -3221,6 +3264,7 @@ $("#sendEdit").onclick = async () => {
     frames: secondsToFrames(s),
     seed,
     engine: m.key,
+    render_profile: m.profile,
     family: m.family,
     lora: m.speed,
     fidelity: m.fidelity,
@@ -3365,6 +3409,13 @@ function show(t) {
     ["模式", esc(modes[p.mode] || p.mode || "—")],
     ["分辨率", esc((p.size || []).join(" × ") || "—")],
     ["时长", durSec + " 秒"],
+    ...(profiles[p.render_profile] ? [["画质", profiles[p.render_profile]]] : []),
+    ...(p.render_profile && p.vram_plan?.budget_arg ? [
+      ["显存预算", esc(p.vram_plan.budget_arg === "auto" ? "引擎自动" : p.vram_plan.budget_arg)],
+      ["分段设置", p.vram_plan.window_frames ? `每段 ${p.vram_plan.window_frames} 帧 · 重叠 ${p.vram_plan.window_overlap} 帧` : "引擎自动"],
+      ...(p.mode === "ref2va" && p.vram_plan.ref_cache_report
+        ? [["参考缓存", esc(p.vram_plan.ref_cache_report)]] : []),
+    ] : []),
     ["精度", esc(precisionLabel(p.family || "nvfp4", p.fidelity))],
     ["声音", esc(p.edit_version
       ? ({ preserve: "保留原声", generate: "生成声音", mute: "整片静音" })[p.sound] || "—"

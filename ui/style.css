@@ -4457,6 +4457,16 @@ button.peekMedia:hover :is(img, video) {
 #popup.paramsPanel .pRow {
   min-height: 38px;
 }
+.profileHint {
+  margin: 0 0 6px 88px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+@media (max-width: 480px) {
+  #popup .pRow:has([data-set="profile"]) { grid-template-columns: 1fr; }
+  .profileHint { margin-left: 0; }
+}
 
 /* ============================================================
    工作台设置（prefs 抽屉）：与生成参数共用同一套设计语言
